@@ -1,0 +1,346 @@
+import { Router } from 'express';
+import { prisma } from '../lib/prisma';
+import { authenticate, optionalAuthenticate, AuthRequest } from '../lib/auth';
+import { asyncHandler } from '../lib/asyncHandler';
+import { createEventSchema } from '../lib/validation';
+import { stringParam, singleString, paramId, publicUserSelect, slugify } from '../lib/api';
+
+const router = Router();
+
+const communityEventInclude = {
+  owner: { select: publicUserSelect },
+  tags: { include: { tag: { include: { category: true } } } },
+  _count: { select: { memberships: true } },
+};
+
+const eventInclude = {
+  community: {
+    include: {
+      ...communityEventInclude,
+      media: { orderBy: { createdAt: 'desc' as const }, take: 6 },
+    },
+  },
+  createdBy: { select: publicUserSelect },
+  tags: { include: { tag: { include: { category: true } } } },
+  _count: { select: { registrations: true } },
+};
+
+const listEventInclude = {
+  community: {
+    select: {
+      id: true,
+      name: true,
+      logoUrl: true,
+      _count: { select: { memberships: true } },
+    },
+  },
+  createdBy: { select: publicUserSelect },
+  tags: { include: { tag: { include: { category: true } } } },
+  _count: { select: { registrations: true } },
+};
+
+router.get(
+  '/',
+  optionalAuthenticate,
+  asyncHandler(async (req: AuthRequest, res) => {
+    const communityId = singleString(req.query.communityId);
+    const search = singleString(req.query.search);
+    const city = singleString(req.query.city);
+    const location = singleString(req.query.location) || city;
+    const destination = singleString(req.query.destination);
+    const category = singleString(req.query.category);
+    const page = parseInt(stringParam(req.query.page, '1'), 10);
+    const limit = Math.min(parseInt(stringParam(req.query.limit, '20'), 10) || 20, 50);
+    const skip = (Math.max(page, 1) - 1) * limit;
+
+    const where: any = { status: 'PUBLISHED' };
+    if (communityId) where.communityId = communityId;
+    if (search) {
+      where.OR = [
+        { title: { contains: search, mode: 'insensitive' } },
+        { description: { contains: search, mode: 'insensitive' } },
+        { location: { contains: search, mode: 'insensitive' } },
+        { destination: { contains: search, mode: 'insensitive' } },
+      ];
+    }
+    if (location || destination) {
+      where.AND = [
+        ...(location ? [{ OR: [
+          { location: { contains: location, mode: 'insensitive' } },
+          { community: { city: { equals: location, mode: 'insensitive' } } },
+        ] }] : []),
+        ...(destination ? [{ destination: { contains: destination, mode: 'insensitive' } }] : []),
+      ];
+    }
+    if (category) {
+      where.tags = { some: { tag: { category: { slug: { equals: slugify(category), mode: 'insensitive' } } } } };
+    }
+
+    const [events, total] = await Promise.all([
+      prisma.event.findMany({
+        where,
+        include: listEventInclude,
+        skip,
+        take: limit,
+        orderBy: { startTime: 'asc' },
+      }),
+      prisma.event.count({ where }),
+    ]);
+
+    let registrations = new Set<string>();
+    if (req.userId) {
+      const regs = await prisma.eventRegistration.findMany({
+        where: { userId: req.userId, status: 'REGISTERED' },
+        select: { eventId: true },
+      });
+      registrations = new Set(regs.map((r) => r.eventId));
+    }
+
+    const result = events.map((e) => ({ ...e, isRegistered: registrations.has(e.id) }));
+
+    res.json({
+      events: result,
+      pagination: { page: Math.max(page, 1), limit, total },
+    });
+  })
+);
+
+router.get(
+  '/:id',
+  optionalAuthenticate,
+  asyncHandler(async (req: AuthRequest, res) => {
+    const id = paramId(req, 'id');
+    const event = await prisma.event.findUnique({
+      where: { id },
+      include: eventInclude,
+    });
+
+    if (!event) {
+      res.status(404).json({ error: 'Event not found' });
+      return;
+    }
+
+    let isRegistered = false;
+    let communityMembership = null;
+    if (req.userId) {
+      const [reg, membership] = await Promise.all([
+        prisma.eventRegistration.findUnique({
+          where: { userId_eventId: { userId: req.userId, eventId: event.id } },
+        }),
+        prisma.membership.findUnique({
+          where: { userId_communityId: { userId: req.userId, communityId: event.communityId } },
+          select: { role: true, status: true },
+        }),
+      ]);
+      isRegistered = reg?.status === 'REGISTERED';
+      communityMembership = membership;
+    }
+
+    const isCommunityOwner = communityMembership?.role === 'OWNER';
+    const registrations = isCommunityOwner
+      ? await prisma.eventRegistration.findMany({
+          where: { eventId: event.id, status: 'REGISTERED' },
+          include: { user: { select: publicUserSelect } },
+          orderBy: { createdAt: 'asc' },
+          take: 50,
+        })
+      : undefined;
+
+    res.json({
+      event: {
+        ...event,
+        isRegistered,
+        community: { ...event.community, membership: communityMembership },
+        ...(isCommunityOwner ? { registrations } : {}),
+      },
+    });
+  })
+);
+
+router.get(
+  '/communities/:communityId/events',
+  optionalAuthenticate,
+  asyncHandler(async (req: AuthRequest, res) => {
+    const communityId = paramId(req, 'communityId');
+    const page = parseInt(stringParam(req.query.page, '1'), 10);
+    const limit = Math.min(parseInt(stringParam(req.query.limit, '20'), 10) || 20, 50);
+    const skip = (Math.max(page, 1) - 1) * limit;
+
+    const [events, total] = await Promise.all([
+      prisma.event.findMany({
+        where: { communityId },
+        include: listEventInclude,
+        skip,
+        take: limit,
+        orderBy: { startTime: 'asc' },
+      }),
+      prisma.event.count({ where: { communityId } }),
+    ]);
+
+    let registrations = new Set<string>();
+    if (req.userId) {
+      const regs = await prisma.eventRegistration.findMany({
+        where: { userId: req.userId, status: 'REGISTERED' },
+        select: { eventId: true },
+      });
+      registrations = new Set(regs.map((r) => r.eventId));
+    }
+
+    const result = events.map((e) => ({ ...e, isRegistered: registrations.has(e.id) }));
+
+    res.json({
+      events: result,
+      pagination: { page: Math.max(page, 1), limit, total },
+    });
+  })
+);
+
+router.post(
+  '/communities/:communityId/events',
+  authenticate,
+  asyncHandler(async (req: AuthRequest, res) => {
+    const communityId = paramId(req, 'communityId');
+    const body = createEventSchema.parse(req.body);
+    const userId = req.userId!;
+
+    const community = await prisma.community.findUnique({
+      where: { id: communityId },
+      include: { memberships: { where: { userId } } },
+    });
+
+    if (!community) {
+      res.status(404).json({ error: 'Community not found' });
+      return;
+    }
+
+    const membership = community.memberships[0];
+    if (!membership || (membership.role !== 'OWNER' && membership.role !== 'ORGANIZER')) {
+      res.status(403).json({ error: 'Only community owners or organizers can create events' });
+      return;
+    }
+
+    const tagRecords = await Promise.all(
+      (body.tags || []).map(async (name) => {
+        const slug = slugify(name);
+        return prisma.tag.upsert({
+          where: { slug },
+          update: {},
+          create: { name: name.trim(), slug },
+        });
+      })
+    );
+
+    const event = await prisma.event.create({
+      data: {
+        communityId,
+        title: body.title,
+        description: body.description,
+        coverImageUrl: body.coverImageUrl,
+        type: body.type || 'FREE',
+        price: body.price,
+        currency: body.currency,
+        location: body.location,
+        destination: body.destination,
+        latitude: body.latitude,
+        longitude: body.longitude,
+        destinationLatitude: body.destinationLatitude,
+        destinationLongitude: body.destinationLongitude,
+        startTime: body.startTime ? new Date(body.startTime) : null,
+        endTime: body.endTime ? new Date(body.endTime) : null,
+        maxAttendees: body.maxAttendees,
+        status: body.status || 'PUBLISHED',
+        createdById: userId,
+        tags: { create: tagRecords.map((tag) => ({ tagId: tag.id })) },
+      },
+      include: eventInclude,
+    });
+
+    res.status(201).json({ event });
+  })
+);
+
+router.post(
+  '/:id/register',
+  authenticate,
+  asyncHandler(async (req: AuthRequest, res) => {
+    const id = paramId(req, 'id');
+    const userId = req.userId!;
+
+    const event = await prisma.event.findUnique({
+      where: { id },
+      include: { _count: { select: { registrations: true } } },
+    });
+    if (!event) {
+      res.status(404).json({ error: 'Event not found' });
+      return;
+    }
+
+    const membership = await prisma.membership.findUnique({
+      where: { userId_communityId: { userId, communityId: event.communityId } },
+      select: { status: true },
+    });
+    if (!membership || membership.status !== 'JOINED') {
+      res.status(403).json({ error: 'Join the community before registering for this event' });
+      return;
+    }
+
+    if (event.maxAttendees && event._count.registrations >= event.maxAttendees) {
+      res.status(409).json({ error: 'Event is full' });
+      return;
+    }
+
+    const registration = await prisma.eventRegistration.upsert({
+      where: { userId_eventId: { userId, eventId: id } },
+      update: { status: 'REGISTERED' },
+      create: { userId, eventId: id, status: 'REGISTERED' },
+    });
+
+    res.status(201).json({ registration });
+  })
+);
+
+router.delete(
+  '/:id/registrations/:userId',
+  authenticate,
+  asyncHandler(async (req: AuthRequest, res) => {
+    const eventId = paramId(req, 'id');
+    const targetUserId = paramId(req, 'userId');
+    const ownerId = req.userId!;
+    const event = await prisma.event.findUnique({ where: { id: eventId }, select: { communityId: true } });
+    if (!event) {
+      res.status(404).json({ error: 'Event not found' });
+      return;
+    }
+    const membership = await prisma.membership.findUnique({
+      where: { userId_communityId: { userId: ownerId, communityId: event.communityId } },
+      select: { role: true },
+    });
+    if (membership?.role !== 'OWNER') {
+      res.status(403).json({ error: 'Only the community owner can remove event members' });
+      return;
+    }
+    await prisma.eventRegistration.updateMany({
+      where: { eventId, userId: targetUserId },
+      data: { status: 'CANCELLED' },
+    });
+    res.status(204).send();
+  })
+);
+
+router.delete(
+  '/:id/register',
+  authenticate,
+  asyncHandler(async (req: AuthRequest, res) => {
+    const id = paramId(req, 'id');
+    const userId = req.userId!;
+
+    await prisma.eventRegistration.updateMany({
+      where: { userId, eventId: id },
+      data: { status: 'CANCELLED' },
+    });
+
+    res.status(204).send();
+  })
+);
+
+export default router;

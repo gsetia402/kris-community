@@ -1,0 +1,417 @@
+{
+  "info": {
+    "name": "KRIS Community API",
+    "description": "Postman collection for KRIS Community Phase 1 backend",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "item": [
+    {
+      "name": "Health",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{base_url}}/health",
+          "host": ["{{base_url}}"],
+          "path": ["health"]
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "Auth",
+      "item": [
+        {
+          "name": "Register",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"tester@kris.app\",\n  \"password\": \"password\",\n  \"name\": \"Tester\",\n  \"city\": \"Pune\",\n  \"interests\": [\"Travel\", \"Photography\"]\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/auth/register",
+              "host": ["{{base_url}}"],
+              "path": ["auth", "register"]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "const json = pm.response.json();",
+                  "if (json.token) { pm.collectionVariables.set('token', json.token); }",
+                  "if (json.user && json.user.id) { pm.collectionVariables.set('user_id', json.user.id); }"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        },
+        {
+          "name": "Login",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"tester@kris.app\",\n  \"password\": \"password\"\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/auth/login",
+              "host": ["{{base_url}}"],
+              "path": ["auth", "login"]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "const json = pm.response.json();",
+                  "if (json.token) { pm.collectionVariables.set('token', json.token); }",
+                  "if (json.user && json.user.id) { pm.collectionVariables.set('user_id', json.user.id); }"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "User",
+      "item": [
+        {
+          "name": "Get My Profile",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }],
+            "url": {
+              "raw": "{{base_url}}/users/me",
+              "host": ["{{base_url}}"],
+              "path": ["users", "me"]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Update Profile",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{token}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"bio\": \"I love exploring new communities\",\n  \"interests\": [\"Food\", \"Networking\"]\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/users/me",
+              "host": ["{{base_url}}"],
+              "path": ["users", "me"]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "My Communities",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }],
+            "url": {
+              "raw": "{{base_url}}/users/me/communities?role=MEMBER",
+              "host": ["{{base_url}}"],
+              "path": ["users", "me", "communities"],
+              "query": [{ "key": "role", "value": "MEMBER" }]
+            }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Tags",
+      "item": [
+        {
+          "name": "List / Search Tags",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/tags?search=photo",
+              "host": ["{{base_url}}"],
+              "path": ["tags"],
+              "query": [{ "key": "search", "value": "photo" }]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Create Tag",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Board Games\",\n  \"icon\": \"🎲\"\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/tags",
+              "host": ["{{base_url}}"],
+              "path": ["tags"]
+            }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Communities",
+      "item": [
+        {
+          "name": "Explore Communities",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }],
+            "url": {
+              "raw": "{{base_url}}/communities?city=Pune&tag=Travel&page=1&limit=20",
+              "host": ["{{base_url}}"],
+              "path": ["communities"],
+              "query": [
+                { "key": "city", "value": "Pune" },
+                { "key": "tag", "value": "Travel" },
+                { "key": "page", "value": "1" },
+                { "key": "limit", "value": "20" }
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Get Community",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }],
+            "url": {
+              "raw": "{{base_url}}/communities/{{community_id}}",
+              "host": ["{{base_url}}"],
+              "path": ["communities", "{{community_id}}"]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Create Community",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{token}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Pune Travel Lovers\",\n  \"description\": \"Explore Pune and beyond\",\n  \"purposes\": [\"SOCIAL\", \"HOBBY\"],\n  \"city\": \"Pune\",\n  \"tags\": [\"Travel\", \"Weekend trips\"]\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/communities",
+              "host": ["{{base_url}}"],
+              "path": ["communities"]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "const json = pm.response.json();",
+                  "if (json.community && json.community.id) { pm.collectionVariables.set('community_id', json.community.id); }"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        },
+        {
+          "name": "Update Community",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{token}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"description\": \"Updated description\"\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/communities/{{community_id}}",
+              "host": ["{{base_url}}"],
+              "path": ["communities", "{{community_id}}"]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Join Community",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }],
+            "url": {
+              "raw": "{{base_url}}/communities/{{community_id}}/join",
+              "host": ["{{base_url}}"],
+              "path": ["communities", "{{community_id}}", "join"]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Leave Community",
+          "request": {
+            "method": "DELETE",
+            "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }],
+            "url": {
+              "raw": "{{base_url}}/communities/{{community_id}}/membership",
+              "host": ["{{base_url}}"],
+              "path": ["communities", "{{community_id}}", "membership"]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "List Members",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }],
+            "url": {
+              "raw": "{{base_url}}/communities/{{community_id}}/members",
+              "host": ["{{base_url}}"],
+              "path": ["communities", "{{community_id}}", "members"]
+            }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Events",
+      "item": [
+        {
+          "name": "Explore Events",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }],
+            "url": {
+              "raw": "{{base_url}}/events?communityId={{community_id}}&page=1&limit=20",
+              "host": ["{{base_url}}"],
+              "path": ["events"],
+              "query": [
+                { "key": "communityId", "value": "{{community_id}}" },
+                { "key": "page", "value": "1" },
+                { "key": "limit", "value": "20" }
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Get Event",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }],
+            "url": {
+              "raw": "{{base_url}}/events/{{event_id}}",
+              "host": ["{{base_url}}"],
+              "path": ["events", "{{event_id}}"]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "List Community Events",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }],
+            "url": {
+              "raw": "{{base_url}}/events/communities/{{community_id}}/events",
+              "host": ["{{base_url}}"],
+              "path": ["events", "communities", "{{community_id}}", "events"]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Create Event",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{token}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"title\": \"Goa Road Trip\",\n  \"description\": \"3 day road trip\",\n  \"type\": \"PAID\",\n  \"price\": 8999,\n  \"currency\": \"INR\",\n  \"location\": \"Goa\",\n  \"startTime\": \"2026-10-10T06:00:00Z\",\n  \"endTime\": \"2026-10-12T20:00:00Z\",\n  \"maxAttendees\": 20\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/events/communities/{{community_id}}/events",
+              "host": ["{{base_url}}"],
+              "path": ["events", "communities", "{{community_id}}", "events"]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "const json = pm.response.json();",
+                  "if (json.event && json.event.id) { pm.collectionVariables.set('event_id', json.event.id); }"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        },
+        {
+          "name": "Register for Event",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }],
+            "url": {
+              "raw": "{{base_url}}/events/{{event_id}}/register",
+              "host": ["{{base_url}}"],
+              "path": ["events", "{{event_id}}", "register"]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Cancel Event Registration",
+          "request": {
+            "method": "DELETE",
+            "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }],
+            "url": {
+              "raw": "{{base_url}}/events/{{event_id}}/register",
+              "host": ["{{base_url}}"],
+              "path": ["events", "{{event_id}}", "register"]
+            }
+          },
+          "response": []
+        }
+      ]
+    }
+  ],
+  "variable": [
+    { "key": "base_url", "value": "http://localhost:4000", "type": "default" },
+    { "key": "token", "value": "", "type": "default" },
+    { "key": "user_id", "value": "", "type": "default" },
+    { "key": "community_id", "value": "", "type": "default" },
+    { "key": "event_id", "value": "", "type": "default" }
+  ]
+}

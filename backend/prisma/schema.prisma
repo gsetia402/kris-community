@@ -1,0 +1,223 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum CommunityPurpose {
+  BUSINESS
+  SOCIAL
+  SOCIAL_IMPACT
+  LEARNING
+  COMPETITION
+  HOBBY
+  NETWORKING
+}
+
+enum MembershipRole {
+  OWNER
+  ORGANIZER
+  MEMBER
+}
+
+enum MembershipStatus {
+  JOINED
+  PENDING
+  INVITED
+}
+
+enum EventType {
+  FREE
+  PAID
+}
+
+model User {
+  id            String   @id @default(uuid())
+  email         String   @unique
+  passwordHash  String?
+  name          String
+  handle        String?  @unique
+  bio           String?
+  avatarUrl     String?
+  gender        String?
+  phone         String?
+  city          String?
+  latitude      Float?
+  longitude     Float?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  interests          UserInterest[]
+  ownedCommunities   Community[]     @relation("CommunityOwner")
+  memberships        Membership[]
+  eventsCreated      Event[]
+  eventRegistrations EventRegistration[]
+  mediaUploads       CommunityMedia[]
+  wishlists          Wishlist[]
+}
+
+model Category {
+  id        String   @id @default(uuid())
+  name      String
+  slug      String   @unique
+  icon      String?
+  sortOrder Int      @default(0)
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+
+  tags Tag[]
+}
+
+model Tag {
+  id         String    @id @default(uuid())
+  name       String    @unique
+  slug       String    @unique
+  icon       String?
+  categoryId String?
+  category   Category? @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  createdAt  DateTime  @default(now())
+
+  users       UserInterest[]
+  communities CommunityTag[]
+  events      EventTag[]
+}
+
+model UserInterest {
+  id     String @id @default(uuid())
+  userId String
+  tagId  String
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tag    Tag    @relation(fields: [tagId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, tagId])
+}
+
+model Community {
+  id            String             @id @default(uuid())
+  name          String
+  description   String?
+  logoUrl       String?
+  coverImageUrl String?
+  purposes      CommunityPurpose[]
+  city          String?
+  latitude      Float?
+  longitude     Float?
+  isPublic      Boolean            @default(true)
+  joinType      String             @default("OPEN")
+  membershipType String           @default("FREE")
+  membershipFee Float?
+  guidelines    String?
+  ownerId       String
+  owner         User               @relation("CommunityOwner", fields: [ownerId], references: [id], onDelete: Cascade)
+  createdAt     DateTime           @default(now())
+  updatedAt     DateTime           @updatedAt
+
+  tags        CommunityTag[]
+  memberships Membership[]
+  events      Event[]
+  media       CommunityMedia[]
+  wishlists   Wishlist[]
+}
+
+model CommunityTag {
+  id          String    @id @default(uuid())
+  communityId String
+  tagId       String
+  community   Community @relation(fields: [communityId], references: [id], onDelete: Cascade)
+  tag         Tag       @relation(fields: [tagId], references: [id], onDelete: Cascade)
+
+  @@unique([communityId, tagId])
+}
+
+model CommunityMedia {
+  id          String   @id @default(uuid())
+  communityId String
+  url         String
+  caption     String?
+  createdById String
+  createdBy   User     @relation(fields: [createdById], references: [id], onDelete: Cascade)
+  community   Community @relation(fields: [communityId], references: [id], onDelete: Cascade)
+  createdAt   DateTime @default(now())
+}
+
+model Membership {
+  id          String           @id @default(uuid())
+  userId      String
+  communityId String
+  role        MembershipRole   @default(MEMBER)
+  status      MembershipStatus @default(JOINED)
+  joinedAt    DateTime         @default(now())
+  user        User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  community   Community        @relation(fields: [communityId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, communityId])
+}
+
+model Event {
+  id            String   @id @default(uuid())
+  communityId   String
+  title         String
+  description   String?
+  coverImageUrl String?
+  type          EventType @default(FREE)
+  price         Float?
+  currency      String?
+  location      String?
+  destination   String?
+  latitude      Float?
+  longitude     Float?
+  destinationLatitude  Float?
+  destinationLongitude Float?
+  startTime     DateTime?
+  endTime       DateTime?
+  maxAttendees  Int?
+  status        String   @default("PUBLISHED")
+  createdById   String
+  createdBy     User     @relation(fields: [createdById], references: [id], onDelete: Cascade)
+  community     Community @relation(fields: [communityId], references: [id], onDelete: Cascade)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  tags          EventTag[]
+  registrations EventRegistration[]
+  wishlists     Wishlist[]
+}
+
+model EventTag {
+  id      String @id @default(uuid())
+  eventId String
+  tagId   String
+  event   Event  @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  tag     Tag    @relation(fields: [tagId], references: [id], onDelete: Cascade)
+
+  @@unique([eventId, tagId])
+}
+
+model EventRegistration {
+  id        String   @id @default(uuid())
+  userId    String
+  eventId   String
+  status    String   @default("REGISTERED")
+  createdAt DateTime @default(now())
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  event     Event    @relation(fields: [eventId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, eventId])
+}
+
+model Wishlist {
+  id          String      @id @default(uuid())
+  userId      String
+  communityId String?
+  eventId     String?
+  createdAt   DateTime    @default(now())
+  user        User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  community   Community?  @relation(fields: [communityId], references: [id], onDelete: Cascade)
+  event       Event?      @relation(fields: [eventId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, communityId])
+  @@unique([userId, eventId])
+}

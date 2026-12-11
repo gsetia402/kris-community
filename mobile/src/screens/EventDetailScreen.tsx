@@ -1,0 +1,523 @@
+import React, { useEffect, useState } from 'react';
+import { View, Text, StyleSheet, ScrollView, Image, TouchableOpacity, Alert } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
+import { useAuth } from '../context/AuthContext';
+import { eventsApi } from '../api/events';
+import { communitiesApi } from '../api/communities';
+import { wishlistApi } from '../api/wishlist';
+import { Button } from '../components/Button';
+import { TagChip } from '../components/TagChip';
+import { Loading } from '../components/Loading';
+import { Avatar } from '../components/Avatar';
+import { colors, typography, spacing, borderRadius, shadows } from '../theme';
+
+interface Props {
+  eventId: string;
+  onBack: () => void;
+  onCommunityPress: (id: string) => void;
+  onMembersPress: (eventId: string) => void;
+}
+
+export function EventDetailScreen({ eventId, onBack, onCommunityPress, onMembersPress }: Props) {
+  const { user } = useAuth();
+  const [event, setEvent] = useState<any>(null);
+  const [loading, setLoading] = useState(true);
+  const [actionLoading, setActionLoading] = useState(false);
+  const [isWishlisted, setIsWishlisted] = useState(false);
+
+  useEffect(() => {
+    load();
+  }, [eventId]);
+
+  async function load() {
+    try {
+      const [{ data }, wishlistResponse] = await Promise.all([eventsApi.get(eventId), wishlistApi.list()]);
+      setEvent(data.event);
+      setIsWishlisted((wishlistResponse.data.events || []).some((item: any) => item.id === eventId));
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function toggleWishlist() {
+    try {
+      if (isWishlisted) await wishlistApi.removeEvent(eventId);
+      else await wishlistApi.addEvent(eventId);
+      setIsWishlisted((value) => !value);
+    } catch (err: any) {
+      Alert.alert('Error', err.response?.data?.error || 'Could not update wishlist');
+    }
+  }
+
+  async function completeRegistration() {
+    setActionLoading(true);
+    try {
+      await eventsApi.register(eventId);
+      await load();
+    } catch (err: any) {
+      Alert.alert('Error', err.response?.data?.error || 'Could not register');
+    } finally {
+      setActionLoading(false);
+    }
+  }
+
+  function register() {
+    if (event.community?.membership) {
+      completeRegistration();
+      return;
+    }
+
+    Alert.alert(
+      'Join community first',
+      `You need to join ${event.community?.name || 'this community'} before registering for its event. Join now?`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Join & Register',
+          onPress: async () => {
+            setActionLoading(true);
+            try {
+              await communitiesApi.join(event.community.id);
+              await eventsApi.register(eventId);
+              await load();
+            } catch (err: any) {
+              Alert.alert('Error', err.response?.data?.error || 'Could not join community and register');
+            } finally {
+              setActionLoading(false);
+            }
+          },
+        },
+      ],
+    );
+  }
+
+  async function cancel() {
+    setActionLoading(true);
+    try {
+      await eventsApi.cancel(eventId);
+      await load();
+    } catch (err: any) {
+      Alert.alert('Error', err.response?.data?.error || 'Could not cancel');
+    } finally {
+      setActionLoading(false);
+    }
+  }
+
+  if (loading || !event) return <Loading />;
+
+  const start = event.startTime ? new Date(event.startTime) : null;
+  const end = event.endTime ? new Date(event.endTime) : null;
+  const day = start ? start.getDate() : null;
+  const month = start ? start.toLocaleString('default', { month: 'short' }) : null;
+  const capacity = event.maxAttendees || null;
+  const going = event._count?.registrations || 0;
+  const spotsLeft = capacity ? Math.max(capacity - going, 0) : null;
+  const isFull = capacity && going >= capacity;
+  const isCommunityOwner = event.community?.membership?.role === 'OWNER';
+  const isPast = !!(start && start.getTime() < Date.now());
+  const registrations = isCommunityOwner ? (event.registrations || []) : [];
+
+  return (
+    <View style={styles.container}>
+      <ScrollView showsVerticalScrollIndicator={false}>
+        <View style={styles.coverWrap}>
+          {event.coverImageUrl ? (
+            <Image source={{ uri: event.coverImageUrl }} style={styles.cover} resizeMode="cover" />
+          ) : (
+            <View style={[styles.cover, styles.coverFallback]}>
+              <Text style={styles.coverEmoji}>🎉</Text>
+            </View>
+          )}
+          <TouchableOpacity onPress={onBack} style={styles.back}>
+            <Text style={styles.backText}>←</Text>
+          </TouchableOpacity>
+          <TouchableOpacity onPress={toggleWishlist} style={styles.wishlistButton}>
+            <Ionicons name={isWishlisted ? 'heart' : 'heart-outline'} size={20} color={isWishlisted ? colors.primary : '#fff'} />
+          </TouchableOpacity>
+          {day && month ? (
+            <View style={styles.dateBadge}>
+              <Text style={styles.dateMonth}>{month}</Text>
+              <Text style={styles.dateDay}>{day}</Text>
+            </View>
+          ) : null}
+        </View>
+
+        <View style={styles.content}>
+          <View style={styles.badgeRow}>
+            <View style={[styles.badge, event.type === 'PAID' ? styles.paidBadge : styles.freeBadge]}>
+              <Text style={[styles.badgeText, event.type === 'PAID' ? styles.paidText : null]}>
+                {event.type === 'PAID' ? `₹${event.price}` : 'Free'}
+              </Text>
+            </View>
+            {event.status !== 'PUBLISHED' ? (
+              <View style={styles.statusBadge}>
+                <Text style={styles.statusText}>{event.status}</Text>
+              </View>
+            ) : null}
+          </View>
+
+          <Text style={styles.title}>{event.title}</Text>
+
+          <View style={styles.meta}>
+            <View style={styles.metaItem}>
+              <Text style={styles.metaIcon}>🕒</Text>
+              <View>
+                <Text style={styles.metaLabel}>Date & Time</Text>
+                <Text style={styles.metaValue}>
+                  {start ? start.toLocaleString('default', { weekday: 'long', day: 'numeric', month: 'long' }) : 'TBA'}
+                </Text>
+                {start && end ? (
+                  <Text style={styles.metaSub}>
+                    {start.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} – {end.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                  </Text>
+                ) : null}
+              </View>
+            </View>
+
+            <View style={styles.metaItem}>
+              <Text style={styles.metaIcon}>📍</Text>
+              <View>
+                <Text style={styles.metaLabel}>Location</Text>
+                <Text style={styles.metaValue}>{event.location || 'To be announced'}</Text>
+              </View>
+            </View>
+          </View>
+
+          {isCommunityOwner ? (
+            <View style={styles.capacity}>
+              <View style={styles.capacityRow}>
+                <Text style={styles.capacityText}>{going} registered{capacity ? ` of ${capacity}` : ''}</Text>
+                {spotsLeft !== null ? (
+                  <Text style={[styles.spots, { color: isFull ? colors.error : colors.success }]}>
+                    {isFull ? 'Full' : `${spotsLeft} spots left`}
+                  </Text>
+                ) : null}
+              </View>
+              {capacity ? (
+                <View style={styles.capacityBar}>
+                  <View style={[styles.capacityFill, { width: `${Math.min(going / capacity, 1) * 100}%` }]} />
+                </View>
+              ) : null}
+              {registrations.length > 0 ? (
+                <View style={styles.attendeePreview}>
+                  <View style={styles.attendeeAvatars}>
+                    {registrations.slice(0, 3).map((registration: any, index: number) => (
+                      <View key={registration.id} style={[styles.attendeeAvatar, { marginLeft: index ? -8 : 0 }]}>
+                        <Avatar url={registration.user.avatarUrl} name={registration.user.name} size={28} />
+                      </View>
+                    ))}
+                  </View>
+                  <TouchableOpacity onPress={() => onMembersPress(eventId)}>
+                    <Text style={styles.seeMembers}>See all members</Text>
+                  </TouchableOpacity>
+                </View>
+              ) : null}
+            </View>
+          ) : null}
+
+          {event.description ? (
+            <View style={styles.block}>
+              <Text style={styles.sectionTitle}>About this event</Text>
+              <Text style={styles.description}>{event.description}</Text>
+            </View>
+          ) : null}
+
+          {event.tags?.length ? (
+            <View style={styles.block}>
+              <Text style={styles.sectionTitle}>Tags</Text>
+              <View style={styles.tags}>
+                {event.tags.map((t: any) => (
+                  <TagChip key={t.tag.id} label={t.tag.name} icon={t.tag.icon} />
+                ))}
+              </View>
+            </View>
+          ) : null}
+
+          <View style={[styles.block, { marginBottom: 0 }]}>
+            <Text style={styles.sectionTitle}>Organized by</Text>
+            <TouchableOpacity
+              style={styles.organizerCard}
+              onPress={() => onCommunityPress(event.community.id)}
+              activeOpacity={0.85}
+            >
+              <Avatar url={event.community.logoUrl} name={event.community.name} size={52} />
+              <View style={styles.organizerText}>
+                <Text style={styles.organizerName}>{event.community.name}</Text>
+                <Text style={styles.organizerMeta}>{event.community._count?.memberships || 0} members</Text>
+              </View>
+              <Text style={styles.organizerCta}>View Community</Text>
+            </TouchableOpacity>
+          </View>
+
+          <View style={styles.bottom} />
+        </View>
+      </ScrollView>
+
+      {user && !isPast ? (
+        <View style={styles.footer}>
+          {event.isRegistered ? (
+            <Button title="Cancel Registration" variant="outline" onPress={cancel} loading={actionLoading} />
+          ) : isFull ? (
+            <Button title="Event Full" disabled onPress={() => {}} />
+          ) : (
+            <Button title="Register for Event" onPress={register} loading={actionLoading} />
+          )}
+        </View>
+      ) : null}
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: {
+    flex: 1,
+    backgroundColor: colors.background,
+  },
+  coverWrap: {
+    height: 260,
+    position: 'relative',
+  },
+  cover: {
+    width: '100%',
+    height: '100%',
+  },
+  coverFallback: {
+    backgroundColor: colors.primary,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  coverEmoji: {
+    fontSize: 80,
+  },
+  back: {
+    position: 'absolute',
+    top: 44,
+    left: spacing.page,
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: 'rgba(0,0,0,0.3)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  wishlistButton: {
+    position: 'absolute',
+    top: 44,
+    left: spacing.page + 44,
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: 'rgba(0,0,0,0.3)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  backText: {
+    color: '#fff',
+    fontSize: 20,
+    fontWeight: '700',
+  },
+  dateBadge: {
+    position: 'absolute',
+    top: 44,
+    right: spacing.page,
+    width: 56,
+    height: 56,
+    borderRadius: 12,
+    backgroundColor: colors.card,
+    alignItems: 'center',
+    justifyContent: 'center',
+    ...shadows.small,
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  dateMonth: {
+    ...typography.small,
+    color: colors.primary,
+    fontWeight: '800',
+    textTransform: 'uppercase',
+  },
+  dateDay: {
+    ...typography.h3,
+    color: colors.text,
+    marginTop: -4,
+  },
+  content: {
+    padding: spacing.page,
+    backgroundColor: colors.background,
+    borderTopLeftRadius: borderRadius.xl,
+    borderTopRightRadius: borderRadius.xl,
+    marginTop: -spacing.xl,
+  },
+  badgeRow: {
+    flexDirection: 'row',
+    marginBottom: spacing.md,
+  },
+  badge: {
+    borderRadius: borderRadius.full,
+    paddingHorizontal: spacing.md,
+    paddingVertical: 4,
+    marginRight: spacing.sm,
+  },
+  freeBadge: {
+    backgroundColor: colors.secondaryLight,
+  },
+  paidBadge: {
+    backgroundColor: colors.primaryLight,
+  },
+  badgeText: {
+    ...typography.caption,
+    color: colors.secondary,
+    fontWeight: '800',
+  },
+  paidText: {
+    color: colors.primary,
+  },
+  statusBadge: {
+    backgroundColor: colors.background,
+    borderRadius: borderRadius.full,
+    paddingHorizontal: spacing.md,
+    paddingVertical: 4,
+  },
+  statusText: {
+    ...typography.caption,
+    color: colors.textLight,
+    fontWeight: '700',
+    textTransform: 'uppercase',
+  },
+  title: {
+    ...typography.h1,
+    color: colors.text,
+    marginBottom: spacing.md,
+  },
+  meta: {
+    marginBottom: spacing.md,
+  },
+  metaItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: colors.card,
+    borderRadius: borderRadius.lg,
+    padding: spacing.md,
+    marginBottom: spacing.md,
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  metaIcon: {
+    fontSize: 24,
+    marginRight: spacing.md,
+  },
+  metaLabel: {
+    ...typography.small,
+    color: colors.textLight,
+  },
+  metaValue: {
+    ...typography.body,
+    color: colors.text,
+    fontWeight: '700',
+  },
+  metaSub: {
+    ...typography.caption,
+    color: colors.textLight,
+  },
+  capacity: {
+    backgroundColor: colors.card,
+    borderRadius: borderRadius.lg,
+    padding: spacing.md,
+    marginBottom: spacing.md,
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  capacityRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    marginBottom: spacing.sm,
+  },
+  capacityText: {
+    ...typography.body,
+    color: colors.text,
+    fontWeight: '700',
+  },
+  spots: {
+    ...typography.caption,
+    fontWeight: '800',
+  },
+  capacityBar: {
+    height: 8,
+    borderRadius: 4,
+    backgroundColor: colors.background,
+    overflow: 'hidden',
+  },
+  capacityFill: {
+    height: '100%',
+    backgroundColor: colors.primary,
+  },
+  attendeePreview: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginTop: spacing.md,
+  },
+  attendeeAvatars: { flexDirection: 'row', alignItems: 'center' },
+  attendeeAvatar: {
+    borderWidth: 2,
+    borderColor: colors.card,
+    borderRadius: 16,
+  },
+  seeMembers: {
+    ...typography.caption,
+    color: colors.primary,
+    fontWeight: '700',
+  },
+  block: {
+    marginBottom: spacing.lg,
+  },
+  sectionTitle: {
+    ...typography.h4,
+    color: colors.text,
+    marginBottom: spacing.sm,
+  },
+  description: {
+    ...typography.body,
+    color: colors.textLight,
+    lineHeight: 24,
+  },
+  tags: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+  },
+  organizerCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: colors.card,
+    borderRadius: borderRadius.lg,
+    padding: spacing.md,
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  organizerText: {
+    flex: 1,
+    marginLeft: spacing.md,
+  },
+  organizerName: {
+    ...typography.h4,
+    color: colors.text,
+  },
+  organizerMeta: {
+    ...typography.caption,
+    color: colors.textLight,
+  },
+  organizerCta: {
+    ...typography.caption,
+    color: colors.primary,
+    fontWeight: '700',
+  },
+  bottom: {
+    height: 24,
+  },
+  footer: {
+    padding: spacing.page,
+    backgroundColor: colors.surface,
+    borderTopWidth: 1,
+    borderTopColor: colors.border,
+  },
+});
