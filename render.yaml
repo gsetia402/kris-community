@@ -1,0 +1,24 @@
+databases:
+  - name: kris-db
+    databaseName: kris
+    user: kris
+    plan: free
+
+services:
+  - type: web
+    name: kris-community-api
+    runtime: node
+    rootDir: backend
+    plan: free
+    healthCheckPath: /health
+    buildCommand: npm install --include=dev && npx prisma generate && npm run build
+    startCommand: npx prisma migrate deploy && npm run db:seed && npm start
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: DATABASE_URL
+        fromDatabase:
+          name: kris-db
+          property: connectionString
+      - key: JWT_SECRET
+        generateValue: true
