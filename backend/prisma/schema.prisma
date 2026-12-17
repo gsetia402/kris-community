@@ -34,6 +34,29 @@ enum EventType {
   PAID
 }
 
+enum TournamentFormat {
+  KNOCKOUT
+  ROUND_ROBIN
+}
+
+enum TournamentEntryType {
+  SINGLES
+  DOUBLES
+  TEAM
+}
+
+enum TournamentStatus {
+  REGISTRATION_OPEN
+  IN_PROGRESS
+  COMPLETED
+}
+
+enum MatchStatus {
+  SCHEDULED
+  COMPLETED
+  BYE
+}
+
 model User {
   id            String   @id @default(uuid())
   email         String   @unique
@@ -57,6 +80,7 @@ model User {
   eventRegistrations EventRegistration[]
   mediaUploads       CommunityMedia[]
   wishlists          Wishlist[]
+  tournamentEntries  TournamentEntry[] @relation("TournamentCaptain")
 }
 
 model Category {
@@ -184,6 +208,7 @@ model Event {
   tags          EventTag[]
   registrations EventRegistration[]
   wishlists     Wishlist[]
+  tournament    Tournament?
 }
 
 model EventTag {
@@ -220,4 +245,68 @@ model Wishlist {
 
   @@unique([userId, communityId])
   @@unique([userId, eventId])
+}
+
+model Tournament {
+  id            String              @id @default(uuid())
+  eventId       String              @unique
+  sport         String
+  format        TournamentFormat    @default(KNOCKOUT)
+  entryType     TournamentEntryType @default(SINGLES)
+  teamSize      Int                 @default(1)
+  maxEntries    Int                 @default(16)
+  prizePool     String?
+  rules         String?
+  status        TournamentStatus    @default(REGISTRATION_OPEN)
+  winnerEntryId String?
+  createdAt     DateTime            @default(now())
+  updatedAt     DateTime            @updatedAt
+
+  event   Event             @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  entries TournamentEntry[]
+  matches TournamentMatch[]
+}
+
+model TournamentEntry {
+  id           String   @id @default(uuid())
+  tournamentId String
+  captainId    String
+  name         String
+  partnerName  String?
+  members      String[] @default([])
+  seed         Int?
+  createdAt    DateTime @default(now())
+
+  tournament Tournament        @relation(fields: [tournamentId], references: [id], onDelete: Cascade)
+  captain    User              @relation("TournamentCaptain", fields: [captainId], references: [id], onDelete: Cascade)
+  matchesAsA TournamentMatch[] @relation("MatchEntryA")
+  matchesAsB TournamentMatch[] @relation("MatchEntryB")
+  wins       TournamentMatch[] @relation("MatchWinner")
+
+  @@unique([tournamentId, captainId])
+}
+
+model TournamentMatch {
+  id            String      @id @default(uuid())
+  tournamentId  String
+  round         Int
+  matchNumber   Int
+  entryAId      String?
+  entryBId      String?
+  scoreA        String?
+  scoreB        String?
+  winnerEntryId String?
+  court         String?
+  status        MatchStatus @default(SCHEDULED)
+  nextMatchId   String?
+  nextMatchSlot String?
+  createdAt     DateTime    @default(now())
+  updatedAt     DateTime    @updatedAt
+
+  tournament Tournament       @relation(fields: [tournamentId], references: [id], onDelete: Cascade)
+  entryA     TournamentEntry? @relation("MatchEntryA", fields: [entryAId], references: [id], onDelete: SetNull)
+  entryB     TournamentEntry? @relation("MatchEntryB", fields: [entryBId], references: [id], onDelete: SetNull)
+  winner     TournamentEntry? @relation("MatchWinner", fields: [winnerEntryId], references: [id], onDelete: SetNull)
+
+  @@unique([tournamentId, round, matchNumber])
 }

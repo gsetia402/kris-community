@@ -32,7 +32,7 @@ export function EventsScreen({ communityId, onEventPress }: Props) {
 
   useEffect(() => {
     load();
-  }, [city, communityId]);
+  }, [city, communityId, user?.id]);
 
   async function load() {
     try {
@@ -59,7 +59,12 @@ export function EventsScreen({ communityId, onEventPress }: Props) {
     .filter((event: any) => event.startTime && new Date(event.startTime).getTime() >= now)
     .sort((a: any, b: any) => new Date(a.startTime).getTime() - new Date(b.startTime).getTime());
   const past = filtered
-    .filter((event: any) => !event.startTime || new Date(event.startTime).getTime() < now)
+    .filter(
+      (event: any) =>
+        Boolean(user) &&
+        event.isRegistered &&
+        (!event.startTime || new Date(event.startTime).getTime() < now)
+    )
     .sort((a: any, b: any) => new Date(b.startTime || 0).getTime() - new Date(a.startTime || 0).getTime());
   const featured = upcoming.find((e: any) => e.coverImageUrl) || upcoming[0];
 
@@ -93,6 +98,7 @@ export function EventsScreen({ communityId, onEventPress }: Props) {
       </View>
 
       <ScrollView
+        style={styles.scroll}
         contentContainerStyle={styles.list}
         refreshControl={
           <RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); load(); }} colors={[colors.primary]} />
@@ -123,7 +129,9 @@ export function EventsScreen({ communityId, onEventPress }: Props) {
             ))}
             <Text style={[styles.sectionTitle, styles.pastHeading]}>Past Events</Text>
             {past.length === 0 ? (
-              <Text style={styles.emptySection}>No past events.</Text>
+              <Text style={styles.emptySection}>
+                {user ? "You haven't participated in any past events yet." : 'Sign in to view past events you took part in.'}
+              </Text>
             ) : past.map((event: any) => (
               <View key={event.id} style={styles.pastEvent}>
                 <EventCard event={event} onPress={() => onEventPress(event.id)} compact />
@@ -139,7 +147,12 @@ export function EventsScreen({ communityId, onEventPress }: Props) {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
+    minHeight: 0,
     backgroundColor: colors.background,
+  },
+  scroll: {
+    flex: 1,
+    minHeight: 0,
   },
   header: {
     paddingHorizontal: 20,

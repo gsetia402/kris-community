@@ -20,10 +20,12 @@ import { eventsApi } from '../api/events';
 import { communitiesApi } from '../api/communities';
 import { tagsApi } from '../api/tags';
 import { categoriesApi, Category } from '../api/categories';
+import { TournamentEntryType, TournamentFormat } from '../api/tournaments';
 import { pickImage, toDataUri } from '../lib/images';
 import { colors, typography, spacing, borderRadius, shadows } from '../theme';
 
 const STEPS = ['Basic', 'Date & Time', 'Location', 'Details', 'Review'];
+const SPORTS_PRESETS = ['Badminton', 'Cricket', 'Tennis', 'Table Tennis', 'Football', 'Basketball', 'Chess'];
 const INTEREST_TAGS = new Set([
   'Travel', 'Motorcycles', 'Sports', 'Photography', 'Music', 'Volunteering',
   'Gaming', 'Food', 'Fitness', 'Technology', 'Nature', 'Social',
@@ -31,13 +33,20 @@ const INTEREST_TAGS = new Set([
 
 interface Props {
   communityId: string;
+  initialIsTournament?: boolean;
   onCreated: (id: string) => void;
   onBack?: () => void;
 }
 
-export function CreateEventScreen({ communityId, onCreated, onBack }: Props) {
+export function CreateEventScreen({ communityId, initialIsTournament = false, onCreated, onBack }: Props) {
   const insets = useSafeAreaInsets();
   const [step, setStep] = useState(0);
+  const [isTournament, setIsTournament] = useState(initialIsTournament);
+  const [sport, setSport] = useState('Badminton');
+  const [tournamentFormat, setTournamentFormat] = useState<TournamentFormat>('KNOCKOUT');
+  const [entryType, setEntryType] = useState<TournamentEntryType>('SINGLES');
+  const [prizePool, setPrizePool] = useState('');
+  const [rules, setRules] = useState('');
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
   const [coverImageUrl, setCoverImageUrl] = useState('');
@@ -61,6 +70,8 @@ export function CreateEventScreen({ communityId, onCreated, onBack }: Props) {
   const [communityMenuOpen, setCommunityMenuOpen] = useState(false);
   const [picker, setPicker] = useState<'date' | 'endDate' | 'start' | 'end' | null>(null);
   const [loading, setLoading] = useState(false);
+  const [submitError, setSubmitError] = useState<string | null>(null);
+  const [maxStep, setMaxStep] = useState(0);
   const [loadingCommunity, setLoadingCommunity] = useState(true);
   const [published, setPublished] = useState(false);
   const [createdEventId, setCreatedEventId] = useState('');
@@ -79,7 +90,13 @@ export function CreateEventScreen({ communityId, onCreated, onBack }: Props) {
         setSelectedCommunityId(initial.id);
         setCommunity(initial);
       }
-      setCategories(categoriesResponse.data.categories || []);
+      const loadedCategories = categoriesResponse.data.categories || [];
+      setCategories(loadedCategories);
+      if (initialIsTournament) {
+        const sportsCat = loadedCategories.find((c: Category) => c.slug === 'sports-fitness');
+        if (sportsCat) setSelectedCategory(sportsCat);
+        setMaxAttendees('16');
+      }
       setTags((tagsResponse.data.tags || []).filter((tag: any) => INTEREST_TAGS.has(tag.name) || tag.category?.slug));
     }).catch(() => {
       Alert.alert('Error', 'Could not load event setup data.');
@@ -106,7 +123,7 @@ export function CreateEventScreen({ communityId, onCreated, onBack }: Props) {
   }
 
   function canContinue() {
-    if (step === 0) return title.trim().length > 0 && !!selectedCommunityId;
+    if (step === 0) return title.trim().length > 0 && !!selectedCommunityId && (!isTournament || sport.trim().length > 0);
     if (step === 1) return !!date && !!startTime && !!endTime && (!isMultiDay || !!endDate);
     if (step === 2) return location.trim().length > 0;
     if (step === 3) return description.trim().length > 0;
@@ -121,10 +138,13 @@ export function CreateEventScreen({ communityId, onCreated, onBack }: Props) {
   }
 
   async function submit() {
+    setSubmitError(null);
     setLoading(true);
     try {
       const selectedDay = date || new Date();
       const finalEndDay = isMultiDay ? endDate : selectedDay;
+      const parsedMax = maxAttendees ? parseInt(maxAttendees, 10) : undefined;
+      const isTravelEvent = !isTournament && selectedCategory?.slug === 'travel-adventure';
       const response = await eventsApi.create(selectedCommunityId, {
         title: title.trim(),
         description: description.trim(),
@@ -133,16 +153,30 @@ export function CreateEventScreen({ communityId, onCreated, onBack }: Props) {
         price: type === 'PAID' ? parseFloat(price) || 0 : undefined,
         currency: type === 'PAID' ? 'INR' : undefined,
         location: location.trim(),
-        destination: destination.trim() || undefined,
+        destination: isTravelEvent ? (destination.trim() || undefined) : undefined,
         startTime: mergeDateTime(selectedDay, startTime),
         endTime: mergeDateTime(finalEndDay || selectedDay, endTime),
-        maxAttendees: maxAttendees ? parseInt(maxAttendees, 10) : undefined,
-        tags: [selectedCategory?.name, ...selectedTags].filter(Boolean) as string[],
+        maxAttendees: parsedMax,
+        tags: Array.from(new Set([selectedCategory?.name, ...(isTournament ? [sport.trim()] : []), ...selectedTags].filter(Boolean))) as string[],
+        ...(isTournament
+          ? {
+              tournament: {
+                sport: sport.trim(),
+                format: tournamentFormat,
+                entryType,
+                maxEntries: parsedMax && parsedMax >= 2 ? parsedMax : 16,
+                prizePool: prizePool.trim() || undefined,
+                rules: rules.trim() || undefined,
+              },
+            }
+          : {}),
       });
       setCreatedEventId(response.data.event.id);
       setPublished(true);
     } catch (error: any) {
-      Alert.alert('Error', error.response?.data?.error || 'Could not create event');
+      const message = error.response?.data?.error || error.message || 'Could not create event';
+      setSubmitError(message);
+      Alert.alert('Error', message);
     } finally {
       setLoading(false);
     }
@@ -154,8 +188,10 @@ export function CreateEventScreen({ communityId, onCreated, onBack }: Props) {
     return (
       <View style={styles.successScreen}>
         <View style={styles.successIcon}><Ionicons name="calendar" size={42} color={colors.primary} /></View>
-        <Text style={styles.successTitle}>Event Published!</Text>
-        <Text style={styles.successMessage}>Your event is live. Share it with your community.</Text>
+        <Text style={styles.successTitle}>{isTournament ? 'Tournament Published!' : 'Event Published!'}</Text>
+        <Text style={styles.successMessage}>
+          {isTournament ? 'Your tournament is live. Members can register and you can generate brackets once entries are in.' : 'Your event is live. Share it with your community.'}
+        </Text>
         <TouchableOpacity onPress={() => onCreated(createdEventId)} style={styles.successButton} activeOpacity={0.85}>
           <Text style={styles.successButtonText}>Back to Community</Text>
         </TouchableOpacity>
@@ -167,7 +203,82 @@ export function CreateEventScreen({ communityId, onCreated, onBack }: Props) {
     if (step === 0) {
       return (
         <View>
-          <Input label="Event title" placeholder="e.g. Morning Ride to Lonavala" value={title} onChangeText={setTitle} />
+          <View style={styles.multiDayRow}>
+            <View style={styles.multiDayCopy}>
+              <Text style={styles.multiDayTitle}>🏆 Tournament mode</Text>
+              <Text style={styles.multiDayHint}>Enable brackets/fixtures, singles/doubles registration, and live scoring.</Text>
+            </View>
+            <TouchableOpacity
+              onPress={() => {
+                setIsTournament((v) => {
+                  const next = !v;
+                  if (next) {
+                    const sportsCat = categories.find((c) => c.slug === 'sports-fitness');
+                    if (sportsCat) setSelectedCategory(sportsCat);
+                    if (!maxAttendees) setMaxAttendees('16');
+                  }
+                  return next;
+                });
+              }}
+              style={[styles.switch, isTournament && styles.switchActive]}
+            >
+              <View style={[styles.switchThumb, isTournament && styles.switchThumbActive]} />
+            </TouchableOpacity>
+          </View>
+          <Input
+            label={isTournament ? 'Tournament title' : 'Event title'}
+            placeholder={isTournament ? 'e.g. Pune Badminton Open' : 'e.g. Morning Ride to Lonavala'}
+            value={title}
+            onChangeText={setTitle}
+          />
+          {isTournament ? (
+            <View style={styles.tournamentBox}>
+              <Text style={styles.label}>Sport</Text>
+              <View style={styles.tags}>
+                {SPORTS_PRESETS.map((item) => (
+                  <TouchableOpacity
+                    key={item}
+                    onPress={() => setSport(item)}
+                    style={[styles.tag, sport === item && styles.tagActive]}
+                  >
+                    <Text style={[styles.tagText, sport === item && styles.tagTextActive]}>{item}</Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+              <Input label="Custom sport" placeholder="e.g. Badminton" value={sport} onChangeText={setSport} />
+
+              <Text style={styles.label}>Format</Text>
+              <View style={styles.feeRow}>
+                <TouchableOpacity
+                  onPress={() => setTournamentFormat('KNOCKOUT')}
+                  style={[styles.feeButton, tournamentFormat === 'KNOCKOUT' && styles.feeButtonActive]}
+                >
+                  <Text style={[styles.feeText, tournamentFormat === 'KNOCKOUT' && styles.feeTextActive]}>Knockout</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  onPress={() => setTournamentFormat('ROUND_ROBIN')}
+                  style={[styles.feeButton, tournamentFormat === 'ROUND_ROBIN' && styles.feeButtonActive]}
+                >
+                  <Text style={[styles.feeText, tournamentFormat === 'ROUND_ROBIN' && styles.feeTextActive]}>Round-Robin</Text>
+                </TouchableOpacity>
+              </View>
+
+              <Text style={styles.label}>Entry type</Text>
+              <View style={styles.feeRow}>
+                {(['SINGLES', 'DOUBLES', 'TEAM'] as TournamentEntryType[]).map((et) => (
+                  <TouchableOpacity
+                    key={et}
+                    onPress={() => setEntryType(et)}
+                    style={[styles.feeButton, entryType === et && styles.feeButtonActive]}
+                  >
+                    <Text style={[styles.feeText, entryType === et && styles.feeTextActive]}>
+                      {et === 'SINGLES' ? 'Singles' : et === 'DOUBLES' ? 'Doubles' : 'Team'}
+                    </Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+            </View>
+          ) : null}
           <Text style={styles.label}>Organizing community</Text>
           <TouchableOpacity onPress={() => setCommunityMenuOpen((open) => !open)} style={styles.selectBox} activeOpacity={0.8}>
             <Text style={styles.selectText}>{community?.name || 'Select an owned community'}</Text>
@@ -204,13 +315,60 @@ export function CreateEventScreen({ communityId, onCreated, onBack }: Props) {
         : picker === 'start' ? (startTime || new Date())
         : (endTime || new Date());
       const pickerMode = picker === 'date' || picker === 'endDate' ? 'date' : 'time';
+
+      const renderWebInput = (
+        inputType: 'date' | 'time',
+        value: string,
+        onChangeVal: (val: string) => void
+      ) =>
+        React.createElement('input', {
+          type: inputType,
+          value,
+          onChange: (e: any) => onChangeVal(e.target.value),
+          style: {
+            flex: 1,
+            marginLeft: 8,
+            border: 'none',
+            outline: 'none',
+            backgroundColor: 'transparent',
+            fontSize: 15,
+            color: colors.text,
+            fontFamily: 'inherit',
+            height: '100%',
+            cursor: 'pointer',
+          },
+        });
+
+      const parseWebDate = (val: string, setter: (d: Date | null) => void) => {
+        if (!val) { setter(null); return; }
+        const [y, m, d] = val.split('-').map(Number);
+        if (y && m && d) setter(new Date(y, m - 1, d));
+      };
+
+      const parseWebTime = (val: string, setter: (d: Date | null) => void) => {
+        if (!val) { setter(null); return; }
+        const [hh, mm] = val.split(':').map(Number);
+        if (!Number.isNaN(hh) && !Number.isNaN(mm)) {
+          const next = new Date();
+          next.setHours(hh, mm, 0, 0);
+          setter(next);
+        }
+      };
+
       return (
         <View>
           <Text style={styles.label}>Date</Text>
-          <TouchableOpacity onPress={() => setPicker('date')} style={styles.inputWithIcon}>
-            <Ionicons name="calendar-outline" size={16} color={colors.textLight} />
-            <Text style={styles.pickerText}>{date ? formatDate(date) : 'Select date'}</Text>
-          </TouchableOpacity>
+          {Platform.OS === 'web' ? (
+            <View style={styles.inputWithIcon}>
+              <Ionicons name="calendar-outline" size={16} color={colors.textLight} />
+              {renderWebInput('date', formatDate(date), (v) => parseWebDate(v, setDate))}
+            </View>
+          ) : (
+            <TouchableOpacity onPress={() => setPicker('date')} style={styles.inputWithIcon}>
+              <Ionicons name="calendar-outline" size={16} color={colors.textLight} />
+              <Text style={styles.pickerText}>{date ? formatDate(date) : 'Select date'}</Text>
+            </TouchableOpacity>
+          )}
           <View style={styles.multiDayRow}>
             <View style={styles.multiDayCopy}>
               <Text style={styles.multiDayTitle}>Multi-day event</Text>
@@ -223,23 +381,44 @@ export function CreateEventScreen({ communityId, onCreated, onBack }: Props) {
           {isMultiDay ? (
             <>
               <Text style={styles.label}>End date</Text>
-              <TouchableOpacity onPress={() => setPicker('endDate')} style={styles.inputWithIcon}>
-                <Ionicons name="calendar-outline" size={16} color={colors.textLight} />
-                <Text style={styles.pickerText}>{endDate ? formatDate(endDate) : 'Select end date'}</Text>
-              </TouchableOpacity>
+              {Platform.OS === 'web' ? (
+                <View style={styles.inputWithIcon}>
+                  <Ionicons name="calendar-outline" size={16} color={colors.textLight} />
+                  {renderWebInput('date', formatDate(endDate), (v) => parseWebDate(v, setEndDate))}
+                </View>
+              ) : (
+                <TouchableOpacity onPress={() => setPicker('endDate')} style={styles.inputWithIcon}>
+                  <Ionicons name="calendar-outline" size={16} color={colors.textLight} />
+                  <Text style={styles.pickerText}>{endDate ? formatDate(endDate) : 'Select end date'}</Text>
+                </TouchableOpacity>
+              )}
             </>
           ) : null}
           <Text style={styles.label}>Start time</Text>
-          <TouchableOpacity onPress={() => setPicker('start')} style={styles.inputWithIcon}>
-            <Ionicons name="time-outline" size={16} color={colors.textLight} />
-            <Text style={styles.pickerText}>{startTime ? formatTime(startTime) : 'Select start time'}</Text>
-          </TouchableOpacity>
+          {Platform.OS === 'web' ? (
+            <View style={styles.inputWithIcon}>
+              <Ionicons name="time-outline" size={16} color={colors.textLight} />
+              {renderWebInput('time', formatTime(startTime), (v) => parseWebTime(v, setStartTime))}
+            </View>
+          ) : (
+            <TouchableOpacity onPress={() => setPicker('start')} style={styles.inputWithIcon}>
+              <Ionicons name="time-outline" size={16} color={colors.textLight} />
+              <Text style={styles.pickerText}>{startTime ? formatTime(startTime) : 'Select start time'}</Text>
+            </TouchableOpacity>
+          )}
           <Text style={styles.label}>End time</Text>
-          <TouchableOpacity onPress={() => setPicker('end')} style={styles.inputWithIcon}>
-            <Ionicons name="time-outline" size={16} color={colors.textLight} />
-            <Text style={styles.pickerText}>{endTime ? formatTime(endTime) : 'Select end time'}</Text>
-          </TouchableOpacity>
-          {picker ? (
+          {Platform.OS === 'web' ? (
+            <View style={styles.inputWithIcon}>
+              <Ionicons name="time-outline" size={16} color={colors.textLight} />
+              {renderWebInput('time', formatTime(endTime), (v) => parseWebTime(v, setEndTime))}
+            </View>
+          ) : (
+            <TouchableOpacity onPress={() => setPicker('end')} style={styles.inputWithIcon}>
+              <Ionicons name="time-outline" size={16} color={colors.textLight} />
+              <Text style={styles.pickerText}>{endTime ? formatTime(endTime) : 'Select end time'}</Text>
+            </TouchableOpacity>
+          )}
+          {Platform.OS !== 'web' && picker ? (
             <DateTimePicker
               value={pickerValue}
               mode={pickerMode}
@@ -260,21 +439,38 @@ export function CreateEventScreen({ communityId, onCreated, onBack }: Props) {
     }
 
     if (step === 2) {
+      const isTravelEvent = !isTournament && selectedCategory?.slug === 'travel-adventure';
       return (
         <View>
-          <Text style={styles.label}>Start location</Text>
+          <Text style={styles.label}>{isTravelEvent ? 'Start location' : 'Venue'}</Text>
           <View style={styles.inputWithIcon}>
             <Ionicons name="location-outline" size={16} color={colors.textLight} />
-            <TextInput style={styles.iconInput} placeholder="Mumbai" placeholderTextColor={colors.textMuted} value={location} onChangeText={setLocation} />
+            <TextInput
+              style={styles.iconInput}
+              placeholder={
+                isTravelEvent
+                  ? 'e.g. Mumbai'
+                  : isTournament
+                    ? 'e.g. Deccan Gymkhana Courts, Pune'
+                    : 'e.g. Venue name & address'
+              }
+              placeholderTextColor={colors.textMuted}
+              value={location}
+              onChangeText={setLocation}
+            />
           </View>
-          <Text style={styles.label}>Destination (optional)</Text>
-          <View style={styles.inputWithIcon}>
-            <Ionicons name="navigate-outline" size={16} color={colors.textLight} />
-            <TextInput style={styles.iconInput} placeholder="Ladakh" placeholderTextColor={colors.textMuted} value={destination} onChangeText={setDestination} />
-          </View>
+          {isTravelEvent ? (
+            <>
+              <Text style={styles.label}>Destination (optional)</Text>
+              <View style={styles.inputWithIcon}>
+                <Ionicons name="navigate-outline" size={16} color={colors.textLight} />
+                <TextInput style={styles.iconInput} placeholder="e.g. Ladakh" placeholderTextColor={colors.textMuted} value={destination} onChangeText={setDestination} />
+              </View>
+            </>
+          ) : null}
           <View style={styles.mapPreview}>
             <Text style={styles.mapEmoji}>🗺️</Text>
-            <Text style={styles.mapText}>Map preview</Text>
+            <Text style={styles.mapText}>{location ? location : 'Venue preview'}</Text>
           </View>
         </View>
       );
@@ -293,7 +489,33 @@ export function CreateEventScreen({ communityId, onCreated, onBack }: Props) {
             multiline
             textAlignVertical="top"
           />
-          <Input label="Max participants" placeholder="50" value={maxAttendees} onChangeText={setMaxAttendees} keyboardType="numeric" />
+          <Input
+            label={isTournament ? 'Max entries (players / teams)' : 'Max participants'}
+            placeholder={isTournament ? '16' : '50'}
+            value={maxAttendees}
+            onChangeText={setMaxAttendees}
+            keyboardType="numeric"
+          />
+          {isTournament ? (
+            <>
+              <Input
+                label="Prize pool (optional)"
+                placeholder="e.g. ₹10,000 + Trophies"
+                value={prizePool}
+                onChangeText={setPrizePool}
+              />
+              <Text style={styles.label}>Tournament rules <Text style={styles.optional}>Optional</Text></Text>
+              <TextInput
+                style={[styles.descriptionInput, { height: 96 }]}
+                placeholder="e.g. Best of 3 sets to 21 points, report 15 mins early"
+                placeholderTextColor={colors.textMuted}
+                value={rules}
+                onChangeText={setRules}
+                multiline
+                textAlignVertical="top"
+              />
+            </>
+          ) : null}
           <Text style={styles.label}>Participation fee</Text>
           <View style={styles.feeRow}>
             <TouchableOpacity onPress={() => setType('FREE')} style={[styles.feeButton, type === 'FREE' && styles.feeButtonActive]}>
@@ -334,7 +556,13 @@ export function CreateEventScreen({ communityId, onCreated, onBack }: Props) {
           {coverImageUrl ? <Image source={{ uri: coverImageUrl }} style={styles.reviewCoverImage} /> : <View style={styles.reviewCoverFallback}><Text style={styles.reviewCoverEmoji}>🎉</Text></View>}
         </View>
         <View style={styles.reviewBody}>
-          <Text style={styles.reviewTitle}>{title || 'Your event'}</Text>
+          <Text style={styles.reviewTitle}>{title || (isTournament ? 'Your tournament' : 'Your event')}</Text>
+          {isTournament ? (
+            <Text style={styles.reviewMeta}>
+              🏆 {sport} · {tournamentFormat === 'KNOCKOUT' ? 'Knockout' : 'Round-Robin'} · {entryType}
+              {prizePool ? ` · Prize: ${prizePool}` : ''}
+            </Text>
+          ) : null}
           <Text style={styles.reviewMeta}>📅 {date ? formatDate(date) : 'Date TBD'} {startTime ? `· ${formatTime(startTime)}` : ''}{isMultiDay && endDate ? ` – ${formatDate(endDate)}` : ''}</Text>
           <Text style={styles.reviewMeta}>📍 {location || 'Location TBD'}{destination ? ` → ${destination}` : ''}</Text>
           <View style={styles.reviewDivider} />
@@ -350,31 +578,75 @@ export function CreateEventScreen({ communityId, onCreated, onBack }: Props) {
   };
 
   const titles = [
-    ['Basic Details', "What's the event called?"],
-    ['Date & Time', 'When is the event?'],
-    ['Location', 'Where is the event happening?'],
-    ['Event Details', 'Describe what participants can expect.'],
-    ['Review your event', 'This is what participants will see.'],
+    [isTournament ? 'Tournament Setup' : 'Basic Details', isTournament ? 'Configure your tournament format and sport.' : "What's the event called?"],
+    ['Date & Time', isTournament ? 'When is the tournament?' : 'When is the event?'],
+    ['Location', isTournament ? 'Where are the matches being played?' : 'Where is the event happening?'],
+    [isTournament ? 'Tournament Details' : 'Event Details', 'Describe what participants can expect.'],
+    [isTournament ? 'Review your tournament' : 'Review your event', 'This is what participants will see.'],
   ];
 
   return (
-    <View style={styles.container}>
+    <View style={[styles.container, { minHeight: 0, overflow: 'hidden' }]}>
       <View style={[styles.header, { paddingTop: insets.top + 16 }]}>
-        <TouchableOpacity onPress={onBack} style={styles.backLink}>
+        <TouchableOpacity
+          onPress={() => {
+            setSubmitError(null);
+            if (step > 0) setStep(step - 1);
+            else onBack?.();
+          }}
+          style={styles.backLink}
+        >
           <Ionicons name="arrow-back" size={18} color={colors.textLight} />
-          <Text style={styles.backText}>Back</Text>
+          <Text style={styles.backText}>{step > 0 ? 'Previous' : 'Back'}</Text>
         </TouchableOpacity>
         <View style={styles.progressRow}>
-          {STEPS.map((label, index) => <View key={label} style={styles.progressItem}><View style={[styles.progressBar, index <= step && styles.progressBarActive]} /><Text style={[styles.progressLabel, index === step && styles.progressLabelActive]}>{label}</Text></View>)}
+          {STEPS.map((label, index) => {
+            const canJump = index <= maxStep || index <= step;
+            return (
+              <TouchableOpacity
+                key={label}
+                style={styles.progressItem}
+                disabled={!canJump}
+                onPress={() => {
+                  setSubmitError(null);
+                  setStep(index);
+                }}
+                activeOpacity={0.7}
+              >
+                <View style={[styles.progressBar, index <= step && styles.progressBarActive]} />
+                <Text style={[styles.progressLabel, index === step && styles.progressLabelActive]}>{label}</Text>
+              </TouchableOpacity>
+            );
+          })}
         </View>
       </View>
-      <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
+      <ScrollView style={{ flex: 1, minHeight: 0 }} contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={Platform.OS === 'web'}>
         <Text style={styles.screenTitle}>{titles[step][0]}</Text>
         <Text style={styles.screenSubtitle}>{titles[step][1]}</Text>
         {stepContent()}
       </ScrollView>
       <View style={styles.footer}>
-        <Button title={step === STEPS.length - 1 ? 'Publish Event' : 'Continue'} onPress={() => step === STEPS.length - 1 ? submit() : setStep(step + 1)} disabled={!canContinue()} loading={loading} style={styles.footerButton} />
+        {submitError ? (
+          <View style={{ backgroundColor: '#FEE2E2', borderRadius: 10, padding: 10, marginBottom: 10 }}>
+            <Text style={{ color: '#B91C1C', fontSize: 13, fontWeight: '500' }}>{submitError}</Text>
+          </View>
+        ) : null}
+        <Button
+          title={step === STEPS.length - 1 ? (isTournament ? 'Publish Tournament' : 'Publish Event') : 'Continue'}
+          onPress={() => {
+            setSubmitError(null);
+            if (step === STEPS.length - 1) {
+              submit();
+            } else {
+              const next = step + 1;
+              setStep(next);
+              setMaxStep((prev) => Math.max(prev, next));
+            }
+          }}
+          disabled={!canContinue()}
+          loading={loading}
+          style={styles.footerButton}
+        />
       </View>
     </View>
   );
@@ -453,4 +725,5 @@ const styles = StyleSheet.create({
   successMessage: { ...typography.body, color: colors.textLight, textAlign: 'center', marginTop: 12 },
   successButton: { width: '100%', marginTop: 32, paddingVertical: 16, borderRadius: 16, backgroundColor: colors.primary, alignItems: 'center' },
   successButtonText: { ...typography.body, color: '#fff', fontWeight: '700' },
+  tournamentBox: { marginTop: 8, marginBottom: 8, padding: 14, borderRadius: 14, backgroundColor: colors.background, borderWidth: 1, borderColor: colors.border },
 });

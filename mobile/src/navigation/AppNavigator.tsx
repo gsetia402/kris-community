@@ -51,11 +51,12 @@ function HomeWrapper(props: any) {
 }
 
 function ExploreWrapper(props: any) {
+  const { user } = useAuth();
   return (
     <ExploreScreen
       onCommunityPress={(id: string) => props.navigation.navigate('CommunityDetail', { id })}
       onEventPress={(id: string) => props.navigation.navigate('EventDetail', { id })}
-      onCreate={() => props.navigation.navigate('CreateOptions')}
+      onCreate={() => props.navigation.navigate(user ? 'CreateOptions' : 'SignIn')}
       onViewAllCommunities={() => props.navigation.navigate('AllCommunities', { showAll: true })}
       onViewAllEvents={() => props.navigation.navigate('Events')}
     />
@@ -71,6 +72,17 @@ function EventsWrapper(props: any) {
 }
 
 function ProfileWrapper(props: any) {
+  const { user } = useAuth();
+
+  if (!user) {
+    return (
+      <WelcomeScreen
+        onGetStarted={() => props.navigation.navigate('Account')}
+        onSignIn={() => props.navigation.navigate('SignIn')}
+      />
+    );
+  }
+
   return (
     <ProfileScreen
       onLogout={() => {}}
@@ -86,9 +98,11 @@ function ProfileWrapper(props: any) {
 
 function MainTabs() {
   const insets = useSafeAreaInsets();
+  const { user } = useAuth();
 
   return (
     <Tab.Navigator
+      initialRouteName={user ? 'Home' : 'Explore'}
       screenOptions={({ route }) => ({
         tabBarIcon: ({ color, focused, size }) => {
           let icon: any = 'home';
@@ -119,9 +133,10 @@ function MainTabs() {
           marginTop: 2,
         },
         headerShown: false,
+        sceneStyle: { flex: 1, minHeight: 0 },
       })}
     >
-      <Tab.Screen name="Home" component={HomeWrapper} />
+      {user ? <Tab.Screen name="Home" component={HomeWrapper} /> : null}
       <Tab.Screen name="Explore" component={ExploreWrapper} />
       <Tab.Screen name="Events" component={EventsWrapper} />
       <Tab.Screen name="Profile" component={ProfileWrapper} />
@@ -156,6 +171,7 @@ function LocationWrapper(props: any) {
             await refresh();
           }
           reset();
+          props.navigation.reset({ index: 0, routes: [{ name: 'Main' }] });
         } catch (err: any) {
           Alert.alert('Could not create account', err.response?.data?.error || 'Something went wrong. Please try again.');
         } finally {
@@ -225,142 +241,154 @@ function RootStack() {
   if (isLoading) return <Loading message="Starting KRIS..." />;
 
   return (
-    <Stack.Navigator screenOptions={{ headerShown: false }}>
-      {user ? (
-        <>
-          <Stack.Screen name="Main" component={MainTabs} />
-          <Stack.Screen
-            name="CreateOptions"
-            options={{
-              presentation: 'transparentModal',
-              animation: 'fade',
+    <Stack.Navigator
+      screenOptions={{
+        headerShown: false,
+        cardStyle: { flex: 1, minHeight: 0, overflow: 'hidden' },
+      }}
+    >
+      <Stack.Screen name="Main" component={MainTabs} />
+      <Stack.Screen
+        name="CreateOptions"
+        options={{
+          presentation: 'transparentModal',
+          animation: 'fade',
+        }}
+      >
+        {(props: any) => (
+          <CreateOptionsScreen
+            onClose={() => props.navigation.goBack()}
+            onCreateCommunity={() => props.navigation.navigate(user ? 'CreateCommunity' : 'SignIn')}
+            onCreateEvent={() => props.navigation.navigate(user ? 'CreateEvent' : 'SignIn')}
+            onCreateTournament={() =>
+              user
+                ? props.navigation.navigate('CreateEvent', { isTournament: true })
+                : props.navigation.navigate('SignIn')
+            }
+          />
+        )}
+      </Stack.Screen>
+      <Stack.Screen name="CommunityDetail">
+        {(props: any) => (
+          <CommunityDetailScreen
+            communityId={props.route.params.id}
+            onBack={props.navigation.goBack}
+            onRequireAuth={() => props.navigation.navigate('SignIn')}
+            onCreateEvent={(communityId: string) =>
+              user
+                ? props.navigation.navigate('CreateEvent', { communityId })
+                : props.navigation.navigate('SignIn')
+            }
+            onEventPress={(id: string) =>
+              props.navigation.navigate('EventDetail', { id })
+            }
+            onEventsPress={(id: string) =>
+              props.navigation.navigate('CommunityEvents', { id })
+            }
+            onMembersPress={(id: string) =>
+              props.navigation.navigate('MemberList', { type: 'community', id })
+            }
+          />
+        )}
+      </Stack.Screen>
+      <Stack.Screen name="CommunityEvents">
+        {(props: any) => (
+          <CommunityEventsScreen
+            communityId={props.route.params.id}
+            onBack={props.navigation.goBack}
+            onEventPress={(id: string) => props.navigation.navigate('EventDetail', { id })}
+          />
+        )}
+      </Stack.Screen>
+      <Stack.Screen name="CreateCommunity">
+        {(props: any) => (
+          <CreateCommunityScreen
+            onBack={props.navigation.goBack}
+            onCreated={() => props.navigation.goBack()}
+          />
+        )}
+      </Stack.Screen>
+      <Stack.Screen name="CreateEvent">
+        {(props: any) => (
+          <CreateEventScreen
+            communityId={props.route.params?.communityId || ''}
+            initialIsTournament={props.route.params?.isTournament === true}
+            onBack={props.navigation.goBack}
+            onCreated={props.navigation.goBack}
+          />
+        )}
+      </Stack.Screen>
+      <Stack.Screen name="EventDetail">
+        {(props: any) => (
+          <EventDetailScreen
+            eventId={props.route.params.id}
+            onBack={props.navigation.goBack}
+            onRequireAuth={() => props.navigation.navigate('SignIn')}
+            onCommunityPress={(id: string) =>
+              props.navigation.navigate('CommunityDetail', { id })
+            }
+            onMembersPress={(id: string) =>
+              props.navigation.navigate('MemberList', { type: 'event', id })
+            }
+          />
+        )}
+      </Stack.Screen>
+      <Stack.Screen name="Wishlist">
+        {(props: any) => (
+          <WishlistScreen
+            onBack={props.navigation.goBack}
+            onCommunityPress={(id: string) => props.navigation.navigate('CommunityDetail', { id })}
+            onEventPress={(id: string) => props.navigation.navigate('EventDetail', { id })}
+          />
+        )}
+      </Stack.Screen>
+      <Stack.Screen name="AllCommunities">
+        {(props: any) => (
+          <AllCommunitiesScreen
+            onBack={props.navigation.goBack}
+            onCommunityPress={(id: string) =>
+              props.navigation.navigate('CommunityDetail', { id })
+            }
+            showAll={props.route.params?.showAll === true}
+          />
+        )}
+      </Stack.Screen>
+      <Stack.Screen name="MemberList" component={MemberListWrapper} />
+      <Stack.Screen name="Welcome">
+        {(props: any) => (
+          <WelcomeScreen
+            onGetStarted={() => props.navigation.navigate('Account')}
+            onSignIn={() => props.navigation.navigate('SignIn')}
+          />
+        )}
+      </Stack.Screen>
+      <Stack.Screen name="SignIn">
+        {(props: any) => (
+          <SignInScreen
+            onBack={props.navigation.goBack}
+            onGetStarted={() => props.navigation.navigate('Account')}
+            onSuccess={() => {
+              if (props.navigation.canGoBack()) props.navigation.goBack();
+              else props.navigation.reset({ index: 0, routes: [{ name: 'Main' }] });
             }}
-          >
-            {(props: any) => (
-              <CreateOptionsScreen
-                onClose={() => props.navigation.goBack()}
-                onCreateCommunity={() => props.navigation.navigate('CreateCommunity')}
-                onCreateEvent={() => props.navigation.navigate('CreateEvent')}
-              />
-            )}
-          </Stack.Screen>
-          <Stack.Screen name="CommunityDetail">
-            {(props: any) => (
-              <CommunityDetailScreen
-                communityId={props.route.params.id}
-                onBack={props.navigation.goBack}
-                onCreateEvent={(communityId: string) =>
-                  props.navigation.navigate('CreateEvent', { communityId })
-                }
-                onEventPress={(id: string) =>
-                  props.navigation.navigate('EventDetail', { id })
-                }
-                onEventsPress={(id: string) =>
-                  props.navigation.navigate('CommunityEvents', { id })
-                }
-                onMembersPress={(id: string) =>
-                  props.navigation.navigate('MemberList', { type: 'community', id })
-                }
-              />
-            )}
-          </Stack.Screen>
-          <Stack.Screen name="CommunityEvents">
-            {(props: any) => (
-              <CommunityEventsScreen
-                communityId={props.route.params.id}
-                onBack={props.navigation.goBack}
-                onEventPress={(id: string) => props.navigation.navigate('EventDetail', { id })}
-              />
-            )}
-          </Stack.Screen>
-          <Stack.Screen name="CreateCommunity">
-            {(props: any) => (
-              <CreateCommunityScreen
-                onBack={props.navigation.goBack}
-                onCreated={() => props.navigation.goBack()}
-              />
-            )}
-          </Stack.Screen>
-          <Stack.Screen name="CreateEvent">
-            {(props: any) => (
-              <CreateEventScreen
-                communityId={props.route.params?.communityId || ''}
-                onBack={props.navigation.goBack}
-                onCreated={props.navigation.goBack}
-              />
-            )}
-          </Stack.Screen>
-          <Stack.Screen name="EventDetail">
-            {(props: any) => (
-              <EventDetailScreen
-                eventId={props.route.params.id}
-                onBack={props.navigation.goBack}
-                onCommunityPress={(id: string) =>
-                  props.navigation.navigate('CommunityDetail', { id })
-                }
-                onMembersPress={(id: string) =>
-                  props.navigation.navigate('MemberList', { type: 'event', id })
-                }
-              />
-            )}
-          </Stack.Screen>
-          <Stack.Screen name="Wishlist">
-            {(props: any) => (
-              <WishlistScreen
-                onBack={props.navigation.goBack}
-                onCommunityPress={(id: string) => props.navigation.navigate('CommunityDetail', { id })}
-                onEventPress={(id: string) => props.navigation.navigate('EventDetail', { id })}
-              />
-            )}
-          </Stack.Screen>
-          <Stack.Screen name="AllCommunities">
-            {(props: any) => (
-              <AllCommunitiesScreen
-                onBack={props.navigation.goBack}
-                onCommunityPress={(id: string) =>
-                  props.navigation.navigate('CommunityDetail', { id })
-                }
-                showAll={props.route.params?.showAll === true}
-              />
-            )}
-          </Stack.Screen>
-          <Stack.Screen name="MemberList" component={MemberListWrapper} />
-        </>
-      ) : (
-        <>
-          <Stack.Screen name="Welcome">
-            {(props: any) => (
-              <WelcomeScreen
-                onGetStarted={() => props.navigation.navigate('Account')}
-                onSignIn={() => props.navigation.navigate('SignIn')}
-              />
-            )}
-          </Stack.Screen>
-          <Stack.Screen name="SignIn">
-            {(props: any) => (
-              <SignInScreen
-                onBack={props.navigation.goBack}
-                onGetStarted={() => props.navigation.navigate('Account')}
-              />
-            )}
-          </Stack.Screen>
-          <Stack.Screen name="Account">
-            {(props: any) => <AccountScreen onContinue={() => props.navigation.navigate('UserInfo')} />}
-          </Stack.Screen>
-          <Stack.Screen name="UserInfo">
-            {(props: any) => <UserInfoScreen onContinue={() => props.navigation.navigate('Preference')} />}
-          </Stack.Screen>
-          <Stack.Screen name="Preference">
-            {(props: any) => (
-              <PreferenceScreen
-                onContinue={() => props.navigation.navigate('Location')}
-                onBack={props.navigation.goBack}
-              />
-            )}
-          </Stack.Screen>
-          <Stack.Screen name="Location" component={LocationWrapper} />
-        </>
-      )}
+          />
+        )}
+      </Stack.Screen>
+      <Stack.Screen name="Account">
+        {(props: any) => <AccountScreen onContinue={() => props.navigation.navigate('UserInfo')} />}
+      </Stack.Screen>
+      <Stack.Screen name="UserInfo">
+        {(props: any) => <UserInfoScreen onContinue={() => props.navigation.navigate('Preference')} />}
+      </Stack.Screen>
+      <Stack.Screen name="Preference">
+        {(props: any) => (
+          <PreferenceScreen
+            onContinue={() => props.navigation.navigate('Location')}
+            onBack={props.navigation.goBack}
+          />
+        )}
+      </Stack.Screen>
+      <Stack.Screen name="Location" component={LocationWrapper} />
     </Stack.Navigator>
   );
 }

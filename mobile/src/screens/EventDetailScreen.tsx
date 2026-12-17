@@ -1,45 +1,64 @@
 import React, { useEffect, useState } from 'react';
-import { View, Text, StyleSheet, ScrollView, Image, TouchableOpacity, Alert } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, Image, TouchableOpacity, Alert, Platform } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useAuth } from '../context/AuthContext';
 import { eventsApi } from '../api/events';
 import { communitiesApi } from '../api/communities';
 import { wishlistApi } from '../api/wishlist';
+import { tournamentsApi } from '../api/tournaments';
 import { Button } from '../components/Button';
 import { TagChip } from '../components/TagChip';
 import { Loading } from '../components/Loading';
 import { Avatar } from '../components/Avatar';
+import { TournamentSection } from '../components/TournamentSection';
+import { getEventAvailability } from '../lib/availability';
 import { colors, typography, spacing, borderRadius, shadows } from '../theme';
 
 interface Props {
   eventId: string;
   onBack: () => void;
+  onRequireAuth?: () => void;
   onCommunityPress: (id: string) => void;
   onMembersPress: (eventId: string) => void;
 }
 
-export function EventDetailScreen({ eventId, onBack, onCommunityPress, onMembersPress }: Props) {
+export function EventDetailScreen({ eventId, onBack, onRequireAuth, onCommunityPress, onMembersPress }: Props) {
   const { user } = useAuth();
   const [event, setEvent] = useState<any>(null);
+  const [tournament, setTournament] = useState<any>(null);
+  const [registerModalVisible, setRegisterModalVisible] = useState(false);
   const [loading, setLoading] = useState(true);
   const [actionLoading, setActionLoading] = useState(false);
   const [isWishlisted, setIsWishlisted] = useState(false);
 
   useEffect(() => {
     load();
-  }, [eventId]);
+  }, [eventId, user?.id]);
 
   async function load() {
     try {
-      const [{ data }, wishlistResponse] = await Promise.all([eventsApi.get(eventId), wishlistApi.list()]);
+      const [{ data }, wishlistResponse] = await Promise.all([
+        eventsApi.get(eventId),
+        user ? wishlistApi.list().catch(() => ({ data: { events: [] } })) : Promise.resolve({ data: { events: [] } }),
+      ]);
       setEvent(data.event);
       setIsWishlisted((wishlistResponse.data.events || []).some((item: any) => item.id === eventId));
+      if (data.event?.tournament) {
+        const tRes = await tournamentsApi.getByEvent(eventId);
+        setTournament(tRes.data.tournament);
+      } else {
+        setTournament(null);
+      }
     } finally {
       setLoading(false);
     }
   }
 
   async function toggleWishlist() {
+    if (!user) {
+      onRequireAuth?.();
+      return;
+    }
     try {
       if (isWishlisted) await wishlistApi.removeEvent(eventId);
       else await wishlistApi.addEvent(eventId);
@@ -50,6 +69,10 @@ export function EventDetailScreen({ eventId, onBack, onCommunityPress, onMembers
   }
 
   async function completeRegistration() {
+    if (!user) {
+      onRequireAuth?.();
+      return;
+    }
     setActionLoading(true);
     try {
       await eventsApi.register(eventId);
@@ -62,6 +85,10 @@ export function EventDetailScreen({ eventId, onBack, onCommunityPress, onMembers
   }
 
   function register() {
+    if (!user) {
+      onRequireAuth?.();
+      return;
+    }
     if (event.community?.membership) {
       completeRegistration();
       return;
@@ -103,23 +130,72 @@ export function EventDetailScreen({ eventId, onBack, onCommunityPress, onMembers
     }
   }
 
+  async function submitTournamentEntry(payload: { name?: string; partnerName?: string; members?: string[] }) {
+    if (!tournament) return;
+    setActionLoading(true);
+    try {
+      if (!event.community?.membership) {
+        await communitiesApi.join(event.community.id);
+      }
+      const { data } = await tournamentsApi.registerEntry(tournament.id, payload);
+      setTournament(data.tournament);
+      setRegisterModalVisible(false);
+      await load();
+    } catch (err: any) {
+      Alert.alert('Error', err.response?.data?.error || 'Could not register for tournament');
+    } finally {
+      setActionLoading(false);
+    }
+  }
+
+  function handleTournamentRegister() {
+    if (!user) {
+      onRequireAuth?.();
+      return;
+    }
+    if (!tournament) return;
+    if (tournament.entryType === 'SINGLES') {
+      submitTournamentEntry({});
+    } else {
+      setRegisterModalVisible(true);
+    }
+  }
+
+  async function handleTournamentWithdraw() {
+    if (!tournament) return;
+    setActionLoading(true);
+    try {
+      const { data } = await tournamentsApi.withdraw(tournament.id);
+      setTournament(data.tournament);
+      await load();
+    } catch (err: any) {
+      Alert.alert('Error', err.response?.data?.error || 'Could not withdraw entry');
+    } finally {
+      setActionLoading(false);
+    }
+  }
+
   if (loading || !event) return <Loading />;
 
   const start = event.startTime ? new Date(event.startTime) : null;
   const end = event.endTime ? new Date(event.endTime) : null;
   const day = start ? start.getDate() : null;
   const month = start ? start.toLocaleString('default', { month: 'short' }) : null;
-  const capacity = event.maxAttendees || null;
-  const going = event._count?.registrations || 0;
-  const spotsLeft = capacity ? Math.max(capacity - going, 0) : null;
-  const isFull = capacity && going >= capacity;
+  const availability = getEventAvailability(event);
+  const capacity = availability.capacity;
+  const booked = availability.booked;
+  const isFull = availability.isSoldOut;
   const isCommunityOwner = event.community?.membership?.role === 'OWNER';
   const isPast = !!(start && start.getTime() < Date.now());
   const registrations = isCommunityOwner ? (event.registrations || []) : [];
 
   return (
     <View style={styles.container}>
-      <ScrollView showsVerticalScrollIndicator={false}>
+      <ScrollView
+        style={styles.scroll}
+        contentContainerStyle={styles.scrollContent}
+        showsVerticalScrollIndicator={Platform.OS === 'web'}
+      >
         <View style={styles.coverWrap}>
           {event.coverImageUrl ? (
             <Image source={{ uri: event.coverImageUrl }} style={styles.cover} resizeMode="cover" />
@@ -149,6 +225,11 @@ export function EventDetailScreen({ eventId, onBack, onCommunityPress, onMembers
                 {event.type === 'PAID' ? `₹${event.price}` : 'Free'}
               </Text>
             </View>
+            {tournament ? (
+              <View style={[styles.badge, styles.tournamentBadge]}>
+                <Text style={styles.tournamentBadgeText}>🏆 {tournament.sport} Tournament</Text>
+              </View>
+            ) : null}
             {event.status !== 'PUBLISHED' ? (
               <View style={styles.statusBadge}>
                 <Text style={styles.statusText}>{event.status}</Text>
@@ -157,6 +238,17 @@ export function EventDetailScreen({ eventId, onBack, onCommunityPress, onMembers
           </View>
 
           <Text style={styles.title}>{event.title}</Text>
+
+          {tournament ? (
+            <TournamentSection
+              tournament={tournament}
+              onUpdated={setTournament}
+              registerModalVisible={registerModalVisible}
+              onCloseRegisterModal={() => setRegisterModalVisible(false)}
+              onSubmitRegistration={submitTournamentEntry}
+              registerLoading={actionLoading}
+            />
+          ) : null}
 
           <View style={styles.meta}>
             <View style={styles.metaItem}>
@@ -186,19 +278,29 @@ export function EventDetailScreen({ eventId, onBack, onCommunityPress, onMembers
           {isCommunityOwner ? (
             <View style={styles.capacity}>
               <View style={styles.capacityRow}>
-                <Text style={styles.capacityText}>{going} registered{capacity ? ` of ${capacity}` : ''}</Text>
-                {spotsLeft !== null ? (
-                  <Text style={[styles.spots, { color: isFull ? colors.error : colors.success }]}>
-                    {isFull ? 'Full' : `${spotsLeft} spots left`}
-                  </Text>
-                ) : null}
+                <Text style={styles.capacityText}>{booked} registered{capacity ? ` of ${capacity}` : ''}</Text>
+                <Text
+                  style={[
+                    styles.spots,
+                    {
+                      color:
+                        availability.tone === 'soldOut'
+                          ? colors.error
+                          : availability.tone === 'fillingFast'
+                            ? '#B45309'
+                            : colors.success,
+                    },
+                  ]}
+                >
+                  {availability.label}
+                </Text>
               </View>
               {capacity ? (
                 <View style={styles.capacityBar}>
-                  <View style={[styles.capacityFill, { width: `${Math.min(going / capacity, 1) * 100}%` }]} />
+                  <View style={[styles.capacityFill, { width: `${Math.min(booked / capacity, 1) * 100}%` }]} />
                 </View>
               ) : null}
-              {registrations.length > 0 ? (
+              {isCommunityOwner && registrations.length > 0 ? (
                 <View style={styles.attendeePreview}>
                   <View style={styles.attendeeAvatars}>
                     {registrations.slice(0, 3).map((registration: any, index: number) => (
@@ -253,12 +355,35 @@ export function EventDetailScreen({ eventId, onBack, onCommunityPress, onMembers
         </View>
       </ScrollView>
 
-      {user && !isPast ? (
+      {!isPast ? (
         <View style={styles.footer}>
-          {event.isRegistered ? (
+          {tournament ? (
+            tournament.myEntry ? (
+              tournament.status === 'REGISTRATION_OPEN' ? (
+                <Button
+                  title="Withdraw Tournament Entry"
+                  variant="outline"
+                  onPress={handleTournamentWithdraw}
+                  loading={actionLoading}
+                />
+              ) : (
+                <Button title={`Registered: ${tournament.myEntry.name}`} disabled onPress={() => {}} />
+              )
+            ) : tournament.status !== 'REGISTRATION_OPEN' ? (
+              <Button title="Registration Closed" disabled onPress={() => {}} />
+            ) : (tournament.entries?.length || 0) >= tournament.maxEntries ? (
+              <Button title="Sold Out" disabled onPress={() => {}} />
+            ) : (
+              <Button
+                title="Register for Tournament"
+                onPress={handleTournamentRegister}
+                loading={actionLoading}
+              />
+            )
+          ) : event.isRegistered ? (
             <Button title="Cancel Registration" variant="outline" onPress={cancel} loading={actionLoading} />
           ) : isFull ? (
-            <Button title="Event Full" disabled onPress={() => {}} />
+            <Button title="Sold Out" disabled onPress={() => {}} />
           ) : (
             <Button title="Register for Event" onPress={register} loading={actionLoading} />
           )}
@@ -271,7 +396,17 @@ export function EventDetailScreen({ eventId, onBack, onCommunityPress, onMembers
 const styles = StyleSheet.create({
   container: {
     flex: 1,
+    minHeight: 0,
+    overflow: 'hidden',
     backgroundColor: colors.background,
+  },
+  scroll: {
+    flex: 1,
+    minHeight: 0,
+  },
+  scrollContent: {
+    flexGrow: 1,
+    paddingBottom: 32,
   },
   coverWrap: {
     height: 260,
@@ -371,6 +506,16 @@ const styles = StyleSheet.create({
   },
   paidText: {
     color: colors.primary,
+  },
+  tournamentBadge: {
+    backgroundColor: '#FEF3C7',
+    borderWidth: 1,
+    borderColor: '#F59E0B',
+  },
+  tournamentBadgeText: {
+    ...typography.caption,
+    color: '#92400E',
+    fontWeight: '800',
   },
   statusBadge: {
     backgroundColor: colors.background,

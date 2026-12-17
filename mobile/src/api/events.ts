@@ -1,4 +1,5 @@
 import { api } from './client';
+import { TournamentConfigInput } from './tournaments';
 
 export interface CreateEventInput {
   title: string;
@@ -18,6 +19,7 @@ export interface CreateEventInput {
   maxAttendees?: number;
   status?: 'PUBLISHED' | 'DRAFT' | 'CANCELLED';
   tags?: string[];
+  tournament?: TournamentConfigInput;
 }
 
 export const eventsApi = {

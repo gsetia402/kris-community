@@ -12,6 +12,7 @@ import eventRoutes from './routes/events';
 import tagRoutes from './routes/tags';
 import categoryRoutes from './routes/categories';
 import wishlistRoutes from './routes/wishlist';
+import tournamentRoutes from './routes/tournaments';
 import { errorHandler } from './lib/errorHandler';
 import { openApiDocument } from './lib/openapi';
 
@@ -40,6 +41,7 @@ app.use('/events', eventRoutes);
 app.use('/tags', tagRoutes);
 app.use('/categories', categoryRoutes);
 app.use('/wishlist', wishlistRoutes);
+app.use('/tournaments', tournamentRoutes);
 
 app.use(errorHandler);
 

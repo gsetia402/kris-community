@@ -15,7 +15,7 @@ export function Screen({ children, scroll = true, noPadding, ...props }: ScreenP
   if (scroll) {
     return (
       <SafeAreaView style={styles.container}>
-        <ScrollView contentContainerStyle={contentStyle} showsVerticalScrollIndicator={false} {...props}>
+        <ScrollView style={styles.scroll} contentContainerStyle={contentStyle} showsVerticalScrollIndicator={false} {...props}>
           {children}
         </ScrollView>
       </SafeAreaView>
@@ -32,7 +32,12 @@ export function Screen({ children, scroll = true, noPadding, ...props }: ScreenP
 const styles = StyleSheet.create({
   container: {
     flex: 1,
+    minHeight: 0,
     backgroundColor: colors.background,
+  },
+  scroll: {
+    flex: 1,
+    minHeight: 0,
   },
   content: {
     flexGrow: 1,

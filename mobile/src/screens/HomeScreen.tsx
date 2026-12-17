@@ -19,6 +19,7 @@ import { categoriesApi, Category } from '../api/categories';
 import { CategoryChip } from '../components/CategoryChip';
 import { Loading } from '../components/Loading';
 import { Avatar } from '../components/Avatar';
+import { getEventAvailability } from '../lib/availability';
 import { colors, typography, spacing, borderRadius, shadows } from '../theme';
 
 /* ─── constants ──────────────────────────────────────────────────── */
@@ -112,8 +113,14 @@ function UpcomingEventRow({ event, index, onPress }: { event: any; index: number
   const displayDate = start
     ? start.toLocaleDateString('default', { weekday: 'short', day: 'numeric', month: 'short' })
     : 'TBA';
-  const going = event._count?.registrations || 0;
+  const availability = getEventAvailability(event);
   const coverUrl = event.coverImageUrl || DUMMY_EVENT_COVERS[index % DUMMY_EVENT_COVERS.length];
+  const availabilityColor =
+    availability.tone === 'soldOut'
+      ? '#DC2626'
+      : availability.tone === 'fillingFast'
+        ? '#B45309'
+        : colors.textLight;
 
   return (
     <TouchableOpacity onPress={onPress} activeOpacity={0.88} style={s.upcomingRow}>
@@ -130,7 +137,9 @@ function UpcomingEventRow({ event, index, onPress }: { event: any; index: number
             <Text style={s.upcomingMetaText} numberOfLines={1}>{event.location || 'TBD'}</Text>
           </View>
           <View style={s.upcomingFooter}>
-            <Text style={s.upcomingGoing}>{going} going</Text>
+            <Text style={[s.upcomingGoing, { color: availabilityColor, fontWeight: availability.tone === 'normal' ? '500' : '700' }]}>
+              {availability.label}
+            </Text>
             {event.type === 'PAID' ? (
               <Text style={s.priceBadge}>{'\u20B9'}{event.price}</Text>
             ) : (
@@ -192,8 +201,14 @@ function NearbyEventCard({ event, index, onPress }: { event: any; index: number;
   const displayDate = start
     ? start.toLocaleDateString('default', { weekday: 'short', day: 'numeric', month: 'short' })
     : 'TBA';
-  const going = event._count?.registrations || 0;
+  const availability = getEventAvailability(event);
   const coverUrl = event.coverImageUrl || DUMMY_EVENT_COVERS[index % DUMMY_EVENT_COVERS.length];
+  const availabilityColor =
+    availability.tone === 'soldOut'
+      ? '#DC2626'
+      : availability.tone === 'fillingFast'
+        ? '#B45309'
+        : colors.textLight;
 
   return (
     <TouchableOpacity onPress={onPress} activeOpacity={0.88} style={s.nearbyCard}>
@@ -237,11 +252,13 @@ function NearbyEventCard({ event, index, onPress }: { event: any; index: number;
             </View>
           </View>
 
-          {/* Footer: going + price */}
+          {/* Footer: availability + price */}
           <View style={s.nearbyFooter}>
             <View style={s.nearbyGoingWrap}>
-              <Ionicons name="people-outline" size={13} color={colors.primary} />
-              <Text style={s.nearbyGoingText}>{going} going</Text>
+              <Ionicons name="ticket-outline" size={13} color={availabilityColor} />
+              <Text style={[s.nearbyGoingText, { color: availabilityColor, fontWeight: availability.tone === 'normal' ? '600' : '700' }]}>
+                {availability.shortLabel}
+              </Text>
             </View>
             {event.type === 'PAID' ? (
               <View style={s.nearbyPriceBadge}>
@@ -561,7 +578,7 @@ const s = StyleSheet.create({
   categories: { paddingVertical: 12, paddingHorizontal: 16 },
   categoryGrid: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', rowGap: 12 },
   categoryGridItem: { width: '48%', alignItems: 'center' },
-  communityGrid: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between' },
+  communityGrid: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', paddingHorizontal: 16 },
   hList: { paddingHorizontal: 16 },
 
   /* sections */

@@ -13,6 +13,12 @@ const communityEventInclude = {
   _count: { select: { memberships: true } },
 };
 
+const tournamentSummaryInclude = {
+  include: {
+    _count: { select: { entries: true, matches: true } },
+  },
+};
+
 const eventInclude = {
   community: {
     include: {
@@ -22,6 +28,7 @@ const eventInclude = {
   },
   createdBy: { select: publicUserSelect },
   tags: { include: { tag: { include: { category: true } } } },
+  tournament: tournamentSummaryInclude,
   _count: { select: { registrations: true } },
 };
 
@@ -36,6 +43,7 @@ const listEventInclude = {
   },
   createdBy: { select: publicUserSelect },
   tags: { include: { tag: { include: { category: true } } } },
+  tournament: tournamentSummaryInclude,
   _count: { select: { registrations: true } },
 };
 
@@ -219,16 +227,24 @@ router.post(
       return;
     }
 
-    const tagRecords = await Promise.all(
-      (body.tags || []).map(async (name) => {
-        const slug = slugify(name);
-        return prisma.tag.upsert({
-          where: { slug },
-          update: {},
-          create: { name: name.trim(), slug },
-        });
-      })
-    );
+    const tagRecords = [];
+    for (const rawName of body.tags || []) {
+      const trimmed = rawName.trim();
+      if (!trimmed) continue;
+      const slug = slugify(trimmed);
+      let tag = await prisma.tag.findFirst({
+        where: {
+          OR: [
+            { slug },
+            { name: { equals: trimmed, mode: 'insensitive' } },
+          ],
+        },
+      });
+      if (!tag) {
+        tag = await prisma.tag.create({ data: { name: trimmed, slug } });
+      }
+      tagRecords.push(tag);
+    }
 
     const event = await prisma.event.create({
       data: {
@@ -247,10 +263,31 @@ router.post(
         destinationLongitude: body.destinationLongitude,
         startTime: body.startTime ? new Date(body.startTime) : null,
         endTime: body.endTime ? new Date(body.endTime) : null,
-        maxAttendees: body.maxAttendees,
+        maxAttendees: body.maxAttendees ?? body.tournament?.maxEntries,
         status: body.status || 'PUBLISHED',
         createdById: userId,
         tags: { create: tagRecords.map((tag) => ({ tagId: tag.id })) },
+        ...(body.tournament
+          ? {
+              tournament: {
+                create: {
+                  sport: body.tournament.sport.trim(),
+                  format: body.tournament.format,
+                  entryType: body.tournament.entryType,
+                  teamSize:
+                    body.tournament.teamSize ??
+                    (body.tournament.entryType === 'DOUBLES'
+                      ? 2
+                      : body.tournament.entryType === 'TEAM'
+                        ? 5
+                        : 1),
+                  maxEntries: body.tournament.maxEntries,
+                  prizePool: body.tournament.prizePool?.trim() || null,
+                  rules: body.tournament.rules?.trim() || null,
+                },
+              },
+            }
+          : {}),
       },
       include: eventInclude,
     });

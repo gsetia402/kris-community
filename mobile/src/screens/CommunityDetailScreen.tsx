@@ -22,6 +22,7 @@ import { Avatar } from '../components/Avatar';
 import { Loading } from '../components/Loading';
 import { EmptyState } from '../components/EmptyState';
 import { pickImage, toDataUri } from '../lib/images';
+import { getEventAvailability } from '../lib/availability';
 import { colors, typography, spacing, borderRadius, shadows } from '../theme';
 
 const TABS = ['About', 'Events', 'Members', 'Posts', 'Gallery'];
@@ -30,6 +31,7 @@ const AVATAR_LIMIT = 4;
 interface Props {
   communityId: string;
   onBack: () => void;
+  onRequireAuth?: () => void;
   onCreateEvent: (id: string) => void;
   onEventPress: (id: string) => void;
   onEventsPress: (id: string) => void;
@@ -39,6 +41,7 @@ interface Props {
 export function CommunityDetailScreen({
   communityId,
   onBack,
+  onRequireAuth,
   onCreateEvent,
   onEventPress,
   onEventsPress,
@@ -60,16 +63,16 @@ export function CommunityDetailScreen({
 
   useEffect(() => {
     load();
-  }, [communityId]);
+  }, [communityId, user?.id]);
 
   async function load() {
     try {
       const [cRes, eRes, mRes, mediaRes, wishRes] = await Promise.all([
         communitiesApi.get(communityId),
         eventsApi.communityEvents(communityId),
-        communitiesApi.members(communityId),
+        user ? communitiesApi.members(communityId).catch(() => ({ data: { members: [] } })) : Promise.resolve({ data: { members: [] } }),
         communitiesApi.media(communityId),
-        wishlistApi.list(),
+        user ? wishlistApi.list().catch(() => ({ data: { communities: [] } })) : Promise.resolve({ data: { communities: [] } }),
       ]);
       setCommunity(cRes.data.community);
       setEvents(eRes.data.events);
@@ -96,6 +99,10 @@ export function CommunityDetailScreen({
   }
 
   async function join() {
+    if (!user) {
+      onRequireAuth?.();
+      return;
+    }
     setActionLoading(true);
     try {
       await communitiesApi.join(communityId);
@@ -108,6 +115,10 @@ export function CommunityDetailScreen({
   }
 
   async function leave() {
+    if (!user) {
+      onRequireAuth?.();
+      return;
+    }
     setActionLoading(true);
     try {
       await communitiesApi.leave(communityId);
@@ -120,6 +131,10 @@ export function CommunityDetailScreen({
   }
 
   async function toggleWishlist() {
+    if (!user) {
+      onRequireAuth?.();
+      return;
+    }
     try {
       if (isWishlisted) await wishlistApi.removeCommunity(communityId);
       else await wishlistApi.addCommunity(communityId);
@@ -379,6 +394,13 @@ export function CommunityDetailScreen({
             ) : (
               displayEvents.map((event: any) => {
                 const isPast = !event.startTime || new Date(event.startTime).getTime() < now;
+                const availability = getEventAvailability(event);
+                const availabilityColor =
+                  availability.tone === 'soldOut'
+                    ? '#DC2626'
+                    : availability.tone === 'fillingFast'
+                      ? '#B45309'
+                      : colors.textLight;
                 return (
                   <TouchableOpacity
                     key={event.id}
@@ -401,7 +423,11 @@ export function CommunityDetailScreen({
                         <Ionicons name="location-outline" size={12} color={colors.textLight} />
                         <Text style={styles.eventMetaText} numberOfLines={1}>{event.location || 'TBD'}</Text>
                       </View>
-                      <View style={styles.eventGoing}><Text style={styles.eventGoingText}>{event._count?.registrations || 0} going</Text></View>
+                      <View style={styles.eventGoing}>
+                        <Text style={[styles.eventGoingText, { color: availabilityColor, fontWeight: availability.tone === 'normal' ? '500' : '700' }]}>
+                          {availability.label}
+                        </Text>
+                      </View>
                     </View>
                     <Ionicons name="chevron-forward" size={20} color={colors.textMuted} />
                   </TouchableOpacity>

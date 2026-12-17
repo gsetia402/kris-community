@@ -19,9 +19,10 @@ import { colors } from '../theme';
 interface Props {
   onBack: () => void;
   onGetStarted: () => void;
+  onSuccess?: () => void;
 }
 
-export function SignInScreen({ onBack, onGetStarted }: Props) {
+export function SignInScreen({ onBack, onGetStarted, onSuccess }: Props) {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -34,6 +35,7 @@ export function SignInScreen({ onBack, onGetStarted }: Props) {
     setLoading(true);
     try {
       await login(email, password);
+      onSuccess?.();
     } catch (err: any) {
       setError(err.response?.data?.error || 'Something went wrong');
     } finally {

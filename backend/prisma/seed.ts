@@ -471,6 +471,103 @@ async function main() {
     }
   }
 
+  // Seed a sample Badminton Tournament in Pune Badminton Social
+  const badmintonCommunity = communities.get('Pune Badminton Social');
+  if (badmintonCommunity) {
+    const tournamentTitle = 'Pune Badminton Open (Doubles)';
+    const existingTourneyEvent = await prisma.event.findFirst({
+      where: { title: tournamentTitle, communityId: badmintonCommunity.id },
+    });
+    const tourneyEvent = existingTourneyEvent
+      ? await prisma.event.update({
+          where: { id: existingTourneyEvent.id },
+          data: {
+            description: 'Knockout doubles badminton tournament for all skill levels. Best of 3 sets to 21 points. Feather shuttles provided.',
+            type: 'PAID',
+            price: 499,
+            currency: 'INR',
+            location: 'Deccan Gymkhana Courts, Pune',
+            startTime: new Date('2026-12-20T08:00:00+05:30'),
+            endTime: new Date('2026-12-20T18:00:00+05:30'),
+            maxAttendees: 16,
+            coverImageUrl: 'https://images.unsplash.com/photo-1626224583764-f87db24ac4ea?w=1000&q=80',
+            status: 'PUBLISHED',
+          },
+        })
+      : await prisma.event.create({
+          data: {
+            communityId: badmintonCommunity.id,
+            title: tournamentTitle,
+            description: 'Knockout doubles badminton tournament for all skill levels. Best of 3 sets to 21 points. Feather shuttles provided.',
+            type: 'PAID',
+            price: 499,
+            currency: 'INR',
+            location: 'Deccan Gymkhana Courts, Pune',
+            startTime: new Date('2026-12-20T08:00:00+05:30'),
+            endTime: new Date('2026-12-20T18:00:00+05:30'),
+            maxAttendees: 16,
+            coverImageUrl: 'https://images.unsplash.com/photo-1626224583764-f87db24ac4ea?w=1000&q=80',
+            status: 'PUBLISHED',
+            createdById: owner.id,
+          },
+        });
+
+    for (const tagName of ['Sports & Fitness', 'Badminton']) {
+      await prisma.eventTag.upsert({
+        where: { eventId_tagId: { eventId: tourneyEvent.id, tagId: tagByName(tagName).id } },
+        update: {},
+        create: { eventId: tourneyEvent.id, tagId: tagByName(tagName).id },
+      });
+    }
+
+    const tournament = await prisma.tournament.upsert({
+      where: { eventId: tourneyEvent.id },
+      update: {
+        sport: 'Badminton',
+        format: 'KNOCKOUT',
+        entryType: 'DOUBLES',
+        teamSize: 2,
+        maxEntries: 16,
+        prizePool: '₹15,000 + Trophies',
+        rules: 'BWF rally point scoring (best of 3 sets to 21). Report 15 minutes before your match.',
+      },
+      create: {
+        eventId: tourneyEvent.id,
+        sport: 'Badminton',
+        format: 'KNOCKOUT',
+        entryType: 'DOUBLES',
+        teamSize: 2,
+        maxEntries: 16,
+        prizePool: '₹15,000 + Trophies',
+        rules: 'BWF rally point scoring (best of 3 sets to 21). Report 15 minutes before your match.',
+      },
+    });
+
+    const sampleEntries = [
+      { user: owner, name: 'Smash Queens', partnerName: 'Neha Joshi' },
+      { user: demoUsers[1], name: 'Deccan Shuttlers', partnerName: 'Kabir Rao' },
+      { user: demoUsers[2], name: 'Net Ninjas', partnerName: 'Siddharth Nair' },
+      { user: demoUsers[3], name: 'Drop Shot Duo', partnerName: 'Ananya Deshmukh' },
+    ];
+    for (const item of sampleEntries) {
+      await prisma.tournamentEntry.upsert({
+        where: { tournamentId_captainId: { tournamentId: tournament.id, captainId: item.user.id } },
+        update: { name: item.name, partnerName: item.partnerName },
+        create: {
+          tournamentId: tournament.id,
+          captainId: item.user.id,
+          name: item.name,
+          partnerName: item.partnerName,
+        },
+      });
+      await prisma.eventRegistration.upsert({
+        where: { userId_eventId: { userId: item.user.id, eventId: tourneyEvent.id } },
+        update: { status: 'REGISTERED' },
+        create: { userId: item.user.id, eventId: tourneyEvent.id, status: 'REGISTERED' },
+      });
+    }
+  }
+
   console.log('Demo seed complete.');
   console.log('Owner login: owner@kris.app / password');
   console.log('Demo logins: maya@kris.app, arjun@kris.app, rohan@kris.app, sana@kris.app / KrisDemo@123');

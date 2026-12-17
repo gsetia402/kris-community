@@ -45,6 +45,29 @@ export const createCommunitySchema = z.object({
 
 export const updateCommunitySchema = createCommunitySchema.partial();
 
+export const tournamentConfigSchema = z.object({
+  sport: z.string().min(1).max(60),
+  format: z.enum(['KNOCKOUT', 'ROUND_ROBIN']).default('KNOCKOUT'),
+  entryType: z.enum(['SINGLES', 'DOUBLES', 'TEAM']).default('SINGLES'),
+  teamSize: z.number().int().min(1).max(30).optional(),
+  maxEntries: z.number().int().min(2).max(128).default(16),
+  prizePool: z.string().max(200).optional(),
+  rules: z.string().max(4000).optional(),
+});
+
+export const tournamentEntrySchema = z.object({
+  name: z.string().min(1).max(100).optional(),
+  partnerName: z.string().max(100).optional(),
+  members: z.array(z.string().min(1).max(100)).max(30).optional(),
+});
+
+export const recordMatchResultSchema = z.object({
+  scoreA: z.string().max(50).optional(),
+  scoreB: z.string().max(50).optional(),
+  winnerEntryId: z.string().uuid(),
+  court: z.string().max(50).optional(),
+});
+
 export const createEventSchema = z.object({
   title: z.string().min(1).max(150),
   description: z.string().max(2000).optional(),
@@ -63,6 +86,7 @@ export const createEventSchema = z.object({
   maxAttendees: z.number().int().nonnegative().optional(),
   status: z.enum(['PUBLISHED', 'DRAFT', 'CANCELLED']).optional(),
   tags: z.array(z.string()).optional(),
+  tournament: tournamentConfigSchema.optional(),
 });
 
 export const tagSchema = z.object({

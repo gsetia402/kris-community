@@ -16,6 +16,7 @@ import { communitiesApi } from '../api/communities';
 import { eventsApi } from '../api/events';
 import { categoriesApi, Category } from '../api/categories';
 import { Loading } from '../components/Loading';
+import { getEventAvailability } from '../lib/availability';
 import { colors, typography, spacing, borderRadius, shadows } from '../theme';
 
 /* ─── constants ──────────────────────────────────────────────────── */
@@ -192,8 +193,14 @@ function UpcomingEventCard({ event, index, onPress }: { event: any; index: numbe
   const displayDate = start
     ? start.toLocaleDateString('default', { weekday: 'short', day: 'numeric', month: 'short' })
     : 'TBA';
-  const going = event._count?.registrations || 0;
+  const availability = getEventAvailability(event);
   const coverUrl = event.coverImageUrl || DUMMY_EVENT_COVERS[index % DUMMY_EVENT_COVERS.length];
+  const availabilityColor =
+    availability.tone === 'soldOut'
+      ? '#DC2626'
+      : availability.tone === 'fillingFast'
+        ? '#B45309'
+        : colors.textLight;
 
   return (
     <TouchableOpacity onPress={onPress} activeOpacity={0.88} style={s.eventCard}>
@@ -220,7 +227,9 @@ function UpcomingEventCard({ event, index, onPress }: { event: any; index: numbe
             <Text style={s.eventMetaText} numberOfLines={1}>{event.location || 'TBD'}</Text>
           </View>
           <View style={s.eventFooter}>
-            <Text style={s.eventGoingText}>{going} going</Text>
+            <Text style={[s.eventGoingText, { color: availabilityColor, fontWeight: availability.tone === 'normal' ? '500' : '700' }]} numberOfLines={1}>
+              {availability.shortLabel}
+            </Text>
             {event.type === 'PAID' ? (
               <Text style={s.eventPriceText}>{'\u20B9'}{event.price}</Text>
             ) : (

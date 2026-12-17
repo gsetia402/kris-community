@@ -1,6 +1,7 @@
 import React from 'react';
 import { View, Text, TouchableOpacity, Image, StyleSheet } from 'react-native';
 import { colors, typography, spacing, borderRadius, shadows } from '../theme';
+import { getEventAvailability } from '../lib/availability';
 
 interface EventCardProps {
   event: any;
@@ -13,9 +14,22 @@ export function EventCard({ event, onPress, horizontal, compact }: EventCardProp
   const start = event.startTime ? new Date(event.startTime) : null;
   const day = start ? start.getDate() : null;
   const month = start ? start.toLocaleString('default', { month: 'short' }).toUpperCase() : null;
-  const going = event._count?.registrations || 0;
-  const max = event.maxAttendees;
+  const availability = getEventAvailability(event);
   const displayDate = start ? start.toLocaleDateString('default', { weekday: 'short', day: 'numeric', month: 'short' }) : 'TBA';
+
+  const availabilityTextStyle =
+    availability.tone === 'soldOut'
+      ? styles.soldOutText
+      : availability.tone === 'fillingFast'
+        ? styles.fillingFastText
+        : styles.goingText;
+
+  const availabilityBadgeStyle =
+    availability.tone === 'soldOut'
+      ? styles.soldOutBadge
+      : availability.tone === 'fillingFast'
+        ? styles.fillingFastBadge
+        : styles.goingBadge;
 
   if (compact) {
     return (
@@ -34,11 +48,16 @@ export function EventCard({ event, onPress, horizontal, compact }: EventCardProp
             </View>
           )}
           <View style={styles.compactContent}>
+            {event.tournament ? (
+              <Text style={styles.tournamentInlineBadge} numberOfLines={1}>
+                🏆 {event.tournament.sport} Tournament
+              </Text>
+            ) : null}
             <Text style={styles.title} numberOfLines={1}>{event.title}</Text>
             <Text style={styles.meta} numberOfLines={1}>{displayDate}</Text>
             <Text style={styles.meta} numberOfLines={1}>📍 {event.location || 'TBD'}</Text>
             <View style={styles.compactFooter}>
-              <Text style={styles.goingText}>{going} going</Text>
+              <Text style={availabilityTextStyle}>{availability.label}</Text>
               {event.type === 'PAID' ? (
                 <Text style={styles.eventFeedPrice}>₹{event.price}</Text>
               ) : (
@@ -75,6 +94,12 @@ export function EventCard({ event, onPress, horizontal, compact }: EventCardProp
             </View>
           ) : null}
 
+          {event.tournament ? (
+            <View style={styles.tournamentPill}>
+              <Text style={styles.tournamentPillText}>🏆 {event.tournament.sport}</Text>
+            </View>
+          ) : null}
+
           <View style={styles.content}>
             <Text style={styles.title} numberOfLines={1}>{event.title}</Text>
             <Text style={styles.meta} numberOfLines={1}>
@@ -87,11 +112,9 @@ export function EventCard({ event, onPress, horizontal, compact }: EventCardProp
                     {event.type === 'PAID' ? `₹${event.price}` : 'Free'}
                   </Text>
                 </View>
-                {max ? (
-                  <View style={styles.goingBadge}>
-                    <Text style={styles.goingText}>{going}/{max} going</Text>
-                  </View>
-                ) : null}
+                <View style={availabilityBadgeStyle}>
+                  <Text style={availabilityTextStyle}>{availability.shortLabel}</Text>
+                </View>
               </View>
               <Text style={styles.host} numberOfLines={1}>by {event.community?.name || event.communityName || 'Community'}</Text>
             </View>
@@ -246,9 +269,31 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.sm,
     paddingVertical: 2,
   },
+  fillingFastBadge: {
+    backgroundColor: '#FEF3C7',
+    borderRadius: borderRadius.full,
+    paddingHorizontal: spacing.sm,
+    paddingVertical: 2,
+  },
+  soldOutBadge: {
+    backgroundColor: '#FEE2E2',
+    borderRadius: borderRadius.full,
+    paddingHorizontal: spacing.sm,
+    paddingVertical: 2,
+  },
   goingText: {
     ...typography.small,
     color: colors.textLight,
+  },
+  fillingFastText: {
+    ...typography.small,
+    color: '#B45309',
+    fontWeight: '700',
+  },
+  soldOutText: {
+    ...typography.small,
+    color: '#DC2626',
+    fontWeight: '700',
   },
   host: {
     ...typography.small,
@@ -256,5 +301,27 @@ const styles = StyleSheet.create({
     flex: 1,
     textAlign: 'right',
     marginLeft: spacing.sm,
+  },
+  tournamentPill: {
+    position: 'absolute',
+    top: spacing.sm,
+    right: spacing.sm,
+    backgroundColor: '#FEF3C7',
+    borderRadius: borderRadius.full,
+    paddingHorizontal: spacing.sm,
+    paddingVertical: 4,
+    borderWidth: 1,
+    borderColor: '#F59E0B',
+  },
+  tournamentPillText: {
+    ...typography.small,
+    color: '#92400E',
+    fontWeight: '800',
+  },
+  tournamentInlineBadge: {
+    ...typography.small,
+    color: '#92400E',
+    fontWeight: '800',
+    marginBottom: 2,
   },
 });

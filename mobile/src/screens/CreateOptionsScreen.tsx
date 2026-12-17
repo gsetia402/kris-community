@@ -7,9 +7,15 @@ interface CreateOptionsScreenProps {
   onClose: () => void;
   onCreateCommunity: () => void;
   onCreateEvent: () => void;
+  onCreateTournament: () => void;
 }
 
-export function CreateOptionsScreen({ onClose, onCreateCommunity, onCreateEvent }: CreateOptionsScreenProps) {
+export function CreateOptionsScreen({
+  onClose,
+  onCreateCommunity,
+  onCreateEvent,
+  onCreateTournament,
+}: CreateOptionsScreenProps) {
   return (
     <View style={styles.container}>
       <TouchableOpacity style={styles.backdrop} onPress={onClose} activeOpacity={1} />
@@ -35,6 +41,17 @@ export function CreateOptionsScreen({ onClose, onCreateCommunity, onCreateEvent 
           <View style={styles.optionText}>
             <Text style={styles.optionTitle}>Event</Text>
             <Text style={styles.optionSub}>Create an event for your community or the community.</Text>
+          </View>
+          <Ionicons name="chevron-forward" size={20} color={colors.textMuted} />
+        </TouchableOpacity>
+
+        <TouchableOpacity style={styles.option} onPress={onCreateTournament} activeOpacity={0.8}>
+          <View style={[styles.iconCircle, { backgroundColor: '#FEF3C7' }]}>
+            <Text style={styles.iconEmoji}>🏆</Text>
+          </View>
+          <View style={styles.optionText}>
+            <Text style={styles.optionTitle}>Tournament</Text>
+            <Text style={styles.optionSub}>Run a knockout or round-robin sports tournament with brackets & scores.</Text>
           </View>
           <Ionicons name="chevron-forward" size={20} color={colors.textMuted} />
         </TouchableOpacity>
