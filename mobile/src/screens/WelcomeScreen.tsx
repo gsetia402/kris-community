@@ -1,6 +1,8 @@
-import React from 'react';
-import { View, Text, StyleSheet, TouchableOpacity } from 'react-native';
+import React, { useState } from 'react';
+import { View, Text, StyleSheet, TouchableOpacity, ActivityIndicator } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { Ionicons } from '@expo/vector-icons';
+import { useAuth } from '../context/AuthContext';
 import { colors } from '../theme';
 
 interface Props {
@@ -15,6 +17,21 @@ const FEATURES = [
 ];
 
 export function WelcomeScreen({ onGetStarted, onSignIn }: Props) {
+  const { signInWithGoogle } = useAuth();
+  const [googleLoading, setGoogleLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function handleGoogle() {
+    setError(null);
+    setGoogleLoading(true);
+    try {
+      await signInWithGoogle();
+    } catch (err: any) {
+      setError(err?.message || 'Google sign-in failed');
+    } finally {
+      setGoogleLoading(false);
+    }
+  }
   return (
     <SafeAreaView style={styles.app}>
       <View style={styles.container}>
@@ -45,8 +62,17 @@ export function WelcomeScreen({ onGetStarted, onSignIn }: Props) {
         </View>
 
         <View style={styles.footer}>
+          <TouchableOpacity style={styles.googleButton} onPress={handleGoogle} disabled={googleLoading} activeOpacity={0.85}>
+            {googleLoading ? (
+              <ActivityIndicator size="small" color={colors.text} />
+            ) : (
+              <Ionicons name="logo-google" size={20} color={colors.text} />
+            )}
+            <Text style={styles.googleButtonText}>Continue with Google</Text>
+          </TouchableOpacity>
+          {error ? <Text style={styles.error}>{error}</Text> : null}
           <TouchableOpacity style={styles.button} onPress={onGetStarted} activeOpacity={0.85}>
-            <Text style={styles.buttonText}>Get Started</Text>
+            <Text style={styles.buttonText}>Sign up with Email</Text>
           </TouchableOpacity>
           <Text style={styles.signInRow}>
             Already have an account?{' '}
@@ -151,6 +177,30 @@ const styles = StyleSheet.create({
   footer: {
     paddingHorizontal: 24,
     paddingBottom: 40,
+  },
+  googleButton: {
+    height: 54,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.surface,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 10,
+    marginBottom: 12,
+  },
+  googleButtonText: {
+    fontSize: 15,
+    fontWeight: '600',
+    lineHeight: 22,
+    color: colors.text,
+  },
+  error: {
+    fontSize: 13,
+    color: colors.error,
+    textAlign: 'center',
+    marginBottom: 10,
   },
   button: {
     height: 56,

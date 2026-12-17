@@ -15,6 +15,14 @@ export function verifyToken(token: string) {
   return jwt.verify(token, JWT_SECRET) as { userId: string; email: string };
 }
 
+export function createOAuthStateToken(payload: { redirect: string }) {
+  return jwt.sign(payload, JWT_SECRET, { expiresIn: '10m' });
+}
+
+export function verifyOAuthStateToken(token: string) {
+  return jwt.verify(token, JWT_SECRET) as { redirect: string };
+}
+
 export function authenticate(req: AuthRequest, res: Response, next: NextFunction) {
   const header = req.headers.authorization;
   if (!header?.startsWith('Bearer ')) {

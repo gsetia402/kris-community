@@ -1,7 +1,12 @@
 import React, { createContext, useContext, useEffect, useState } from 'react';
+import { Platform } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { setAuthToken, api } from '../api/client';
+import * as WebBrowser from 'expo-web-browser';
+import * as Linking from 'expo-linking';
+import { setAuthToken, API_BASE_URL } from '../api/client';
 import { authApi } from '../api/auth';
+
+WebBrowser.maybeCompleteAuthSession();
 
 interface User {
   id: string;
@@ -20,6 +25,7 @@ interface AuthContextType {
   isLoading: boolean;
   login: (email: string, password: string) => Promise<void>;
   register: (data: any) => Promise<void>;
+  signInWithGoogle: () => Promise<boolean>;
   logout: () => Promise<void>;
   refresh: () => Promise<void>;
   setToken: (token: string) => Promise<void>;
@@ -38,6 +44,20 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   async function loadToken() {
     try {
+      if (Platform.OS === 'web' && typeof window !== 'undefined') {
+        const params = new URLSearchParams(window.location.search);
+        const oauthToken = params.get('token');
+        if (oauthToken) {
+          params.delete('token');
+          params.delete('google_error');
+          const cleanSearch = params.toString();
+          const cleanUrl = `${window.location.pathname}${cleanSearch ? `?${cleanSearch}` : ''}${window.location.hash}`;
+          window.history.replaceState({}, '', cleanUrl);
+          await setToken(oauthToken);
+          return;
+        }
+      }
+
       const stored = await AsyncStorage.getItem('kris_token');
       if (stored) {
         await setToken(stored);
@@ -72,6 +92,39 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     await setToken(res.token);
   }
 
+  async function signInWithGoogle(): Promise<boolean> {
+    const base = API_BASE_URL.replace(/\/$/, '');
+
+    if (Platform.OS === 'web' && typeof window !== 'undefined') {
+      const redirectUrl = `${window.location.origin}${window.location.pathname}`;
+      const startUrl = `${base}/auth/google/start?redirect=${encodeURIComponent(redirectUrl)}`;
+      window.location.href = startUrl;
+      return false;
+    }
+
+    const redirectUrl = Linking.createURL('auth-callback');
+    const startUrl = `${base}/auth/google/start?redirect=${encodeURIComponent(redirectUrl)}`;
+    const result = await WebBrowser.openAuthSessionAsync(startUrl, redirectUrl);
+
+    if (result.type !== 'success' || !result.url) {
+      return false;
+    }
+
+    const parsed = Linking.parse(result.url);
+    const oauthError = typeof parsed.queryParams?.google_error === 'string' ? parsed.queryParams.google_error : null;
+    if (oauthError) {
+      throw new Error(oauthError);
+    }
+
+    const oauthToken = typeof parsed.queryParams?.token === 'string' ? parsed.queryParams.token : null;
+    if (!oauthToken) {
+      throw new Error('Google sign-in did not return a token');
+    }
+
+    await setToken(oauthToken);
+    return true;
+  }
+
   async function logout() {
     await setAuthToken(null);
     setTokenState(null);
@@ -88,7 +141,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }
 
   return (
-    <AuthContext.Provider value={{ user, token, isLoading, login, register, logout, refresh, setToken }}>
+    <AuthContext.Provider value={{ user, token, isLoading, login, register, signInWithGoogle, logout, refresh, setToken }}>
       {children}
     </AuthContext.Provider>
   );

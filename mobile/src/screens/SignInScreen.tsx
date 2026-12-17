@@ -27,8 +27,9 @@ export function SignInScreen({ onBack, onGetStarted, onSuccess }: Props) {
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [googleLoading, setGoogleLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const { login } = useAuth();
+  const { login, signInWithGoogle } = useAuth();
 
   async function handleSignIn() {
     setError(null);
@@ -40,6 +41,21 @@ export function SignInScreen({ onBack, onGetStarted, onSuccess }: Props) {
       setError(err.response?.data?.error || 'Something went wrong');
     } finally {
       setLoading(false);
+    }
+  }
+
+  async function handleGoogleSignIn() {
+    setError(null);
+    setGoogleLoading(true);
+    try {
+      const ok = await signInWithGoogle();
+      if (ok) {
+        onSuccess?.();
+      }
+    } catch (err: any) {
+      setError(err?.message || 'Google sign-in failed');
+    } finally {
+      setGoogleLoading(false);
     }
   }
 
@@ -66,8 +82,12 @@ export function SignInScreen({ onBack, onGetStarted, onSuccess }: Props) {
           </View>
 
           <View style={styles.body}>
-            <TouchableOpacity style={styles.oauthButton} onPress={() => comingSoon('Google')} activeOpacity={0.8}>
-              <Ionicons name="logo-google" size={20} color={colors.text} />
+            <TouchableOpacity style={styles.oauthButton} onPress={handleGoogleSignIn} disabled={googleLoading} activeOpacity={0.8}>
+              {googleLoading ? (
+                <ActivityIndicator size="small" color={colors.text} />
+              ) : (
+                <Ionicons name="logo-google" size={20} color={colors.text} />
+              )}
               <Text style={styles.oauthText}>Continue with Google</Text>
             </TouchableOpacity>
             <TouchableOpacity style={[styles.oauthButton, styles.oauthSpacing]} onPress={() => comingSoon('Apple')} activeOpacity={0.8}>
