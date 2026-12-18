@@ -11,9 +11,21 @@ interface Props {
   onBack: () => void;
   canRemove?: boolean;
   onRemove?: (userId: string) => void;
+  canToggleCoHost?: boolean;
+  currentUserId?: string;
+  onToggleCoHost?: (userId: string, nextIsCoHost: boolean) => void;
 }
 
-export function MemberListScreen({ title, members, onBack, canRemove, onRemove }: Props) {
+export function MemberListScreen({
+  title,
+  members,
+  onBack,
+  canRemove,
+  onRemove,
+  canToggleCoHost,
+  currentUserId,
+  onToggleCoHost,
+}: Props) {
   const insets = useSafeAreaInsets();
 
   function callMember(phone?: string) {
@@ -40,6 +52,8 @@ export function MemberListScreen({ title, members, onBack, canRemove, onRemove }
         ) : members.map((entry: any) => {
           const member = entry.user || entry;
           const membershipRole = entry.role;
+          const isCoHost = Boolean(entry.isCoHost);
+          const isSelf = Boolean(currentUserId && member.id === currentUserId);
           return (
             <View key={entry.id || member.id} style={styles.card}>
               <Avatar url={member.avatarUrl} name={member.name} size={52} />
@@ -47,11 +61,28 @@ export function MemberListScreen({ title, members, onBack, canRemove, onRemove }
                 <View style={styles.nameRow}>
                   <Text style={styles.name} numberOfLines={1}>{member.name}</Text>
                   {membershipRole ? <Text style={styles.role}>{membershipRole}</Text> : null}
+                  {isCoHost ? <Text style={styles.coHostBadge}>CO-HOST</Text> : null}
                 </View>
                 {member.handle ? <Text style={styles.handle}>@{member.handle}</Text> : null}
                 <Text style={styles.meta}>{[member.gender, member.city].filter(Boolean).join(' • ') || 'Community member'}</Text>
                 {member.bio ? <Text style={styles.bio} numberOfLines={2}>{member.bio}</Text> : null}
                 {member.phone ? <Text style={styles.phone}>{member.phone}</Text> : null}
+                {canToggleCoHost && onToggleCoHost && member.id && !isSelf ? (
+                  <TouchableOpacity
+                    onPress={() => onToggleCoHost(member.id, !isCoHost)}
+                    style={[styles.coHostToggle, isCoHost && styles.coHostToggleActive]}
+                    activeOpacity={0.8}
+                  >
+                    <Ionicons
+                      name={isCoHost ? 'shield-checkmark' : 'shield-outline'}
+                      size={14}
+                      color={isCoHost ? '#FFFFFF' : colors.primary}
+                    />
+                    <Text style={[styles.coHostToggleText, isCoHost && styles.coHostToggleTextActive]}>
+                      {isCoHost ? 'Remove Co-Host' : 'Make Co-Host'}
+                    </Text>
+                  </TouchableOpacity>
+                ) : null}
               </View>
               <View style={styles.actions}>
                 <TouchableOpacity onPress={() => callMember(member.phone)} style={styles.callButton}>
@@ -131,6 +162,41 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: '#FFF0F0',
+  },
+  coHostBadge: {
+    marginLeft: spacing.sm,
+    paddingHorizontal: spacing.sm,
+    paddingVertical: 2,
+    borderRadius: borderRadius.full,
+    backgroundColor: '#EEF2FF',
+    color: colors.primary,
+    fontSize: 10,
+    fontWeight: '700',
+  },
+  coHostToggle: {
+    alignSelf: 'flex-start',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    marginTop: 8,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: borderRadius.full,
+    borderWidth: 1,
+    borderColor: colors.primary,
+    backgroundColor: colors.primaryLight,
+  },
+  coHostToggleActive: {
+    backgroundColor: colors.primary,
+    borderColor: colors.primary,
+  },
+  coHostToggleText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: colors.primary,
+  },
+  coHostToggleTextActive: {
+    color: '#FFFFFF',
   },
   empty: { ...typography.body, color: colors.textLight, textAlign: 'center', paddingTop: 40 },
 });

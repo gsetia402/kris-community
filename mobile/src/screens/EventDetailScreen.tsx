@@ -11,6 +11,7 @@ import { TagChip } from '../components/TagChip';
 import { Loading } from '../components/Loading';
 import { Avatar } from '../components/Avatar';
 import { TournamentSection } from '../components/TournamentSection';
+import { WithdrawModal } from '../components/WithdrawModal';
 import { getEventAvailability } from '../lib/availability';
 import { colors, typography, spacing, borderRadius, shadows } from '../theme';
 
@@ -27,6 +28,8 @@ export function EventDetailScreen({ eventId, onBack, onRequireAuth, onCommunityP
   const [event, setEvent] = useState<any>(null);
   const [tournament, setTournament] = useState<any>(null);
   const [registerModalVisible, setRegisterModalVisible] = useState(false);
+  const [withdrawModalVisible, setWithdrawModalVisible] = useState(false);
+  const [coHostBusyId, setCoHostBusyId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [actionLoading, setActionLoading] = useState(false);
   const [isWishlisted, setIsWishlisted] = useState(false);
@@ -118,15 +121,28 @@ export function EventDetailScreen({ eventId, onBack, onRequireAuth, onCommunityP
     );
   }
 
-  async function cancel() {
+  async function cancelWithReason(reason: string) {
     setActionLoading(true);
     try {
-      await eventsApi.cancel(eventId);
+      await eventsApi.cancel(eventId, reason);
+      setWithdrawModalVisible(false);
       await load();
     } catch (err: any) {
-      Alert.alert('Error', err.response?.data?.error || 'Could not cancel');
+      Alert.alert('Error', err.response?.data?.error || 'Could not withdraw from event');
     } finally {
       setActionLoading(false);
+    }
+  }
+
+  async function toggleCoHost(targetUserId: string, nextIsCoHost: boolean) {
+    setCoHostBusyId(targetUserId);
+    try {
+      await eventsApi.setCoHost(eventId, targetUserId, nextIsCoHost);
+      await load();
+    } catch (err: any) {
+      Alert.alert('Error', err.response?.data?.error || 'Could not update co-host status');
+    } finally {
+      setCoHostBusyId(null);
     }
   }
 
@@ -161,12 +177,13 @@ export function EventDetailScreen({ eventId, onBack, onRequireAuth, onCommunityP
     }
   }
 
-  async function handleTournamentWithdraw() {
+  async function handleTournamentWithdraw(reason: string) {
     if (!tournament) return;
     setActionLoading(true);
     try {
-      const { data } = await tournamentsApi.withdraw(tournament.id);
+      const { data } = await tournamentsApi.withdraw(tournament.id, reason);
       setTournament(data.tournament);
+      setWithdrawModalVisible(false);
       await load();
     } catch (err: any) {
       Alert.alert('Error', err.response?.data?.error || 'Could not withdraw entry');
@@ -185,9 +202,15 @@ export function EventDetailScreen({ eventId, onBack, onRequireAuth, onCommunityP
   const capacity = availability.capacity;
   const booked = availability.booked;
   const isFull = availability.isSoldOut;
-  const isCommunityOwner = event.community?.membership?.role === 'OWNER';
+  const isHost = Boolean(
+    event.isHost ||
+      event.community?.membership?.role === 'OWNER' ||
+      (user?.id && event.createdById === user.id)
+  );
+  const canManageEvent = Boolean(isHost || event.isCoHost);
   const isPast = !!(start && start.getTime() < Date.now());
-  const registrations = isCommunityOwner ? (event.registrations || []) : [];
+  const registrations = canManageEvent ? (event.registrations || []) : [];
+  const coHosts = event.coHosts || [];
 
   return (
     <View style={styles.container}>
@@ -275,7 +298,7 @@ export function EventDetailScreen({ eventId, onBack, onRequireAuth, onCommunityP
             </View>
           </View>
 
-          {isCommunityOwner ? (
+          {canManageEvent ? (
             <View style={styles.capacity}>
               <View style={styles.capacityRow}>
                 <Text style={styles.capacityText}>{booked} registered{capacity ? ` of ${capacity}` : ''}</Text>
@@ -300,7 +323,7 @@ export function EventDetailScreen({ eventId, onBack, onRequireAuth, onCommunityP
                   <View style={[styles.capacityFill, { width: `${Math.min(booked / capacity, 1) * 100}%` }]} />
                 </View>
               ) : null}
-              {isCommunityOwner && registrations.length > 0 ? (
+              {registrations.length > 0 ? (
                 <View style={styles.attendeePreview}>
                   <View style={styles.attendeeAvatars}>
                     {registrations.slice(0, 3).map((registration: any, index: number) => (
@@ -314,6 +337,83 @@ export function EventDetailScreen({ eventId, onBack, onRequireAuth, onCommunityP
                   </TouchableOpacity>
                 </View>
               ) : null}
+            </View>
+          ) : null}
+
+          {coHosts.length > 0 ? (
+            <View style={styles.block}>
+              <Text style={styles.sectionTitle}>Event Co-Hosts</Text>
+              <View style={styles.coHostList}>
+                {coHosts.map((coHost: any) => (
+                  <View key={coHost.id} style={styles.coHostChip}>
+                    <Avatar url={coHost.avatarUrl} name={coHost.name} size={28} />
+                    <Text style={styles.coHostChipName}>{coHost.name}</Text>
+                    <View style={styles.coHostBadge}>
+                      <Text style={styles.coHostBadgeText}>Co-Host</Text>
+                    </View>
+                  </View>
+                ))}
+              </View>
+            </View>
+          ) : null}
+
+          {isHost && registrations.length > 0 ? (
+            <View style={styles.block}>
+              <View style={styles.coHostHeaderRow}>
+                <Text style={styles.sectionTitle}>Manage Co-Hosts</Text>
+                <TouchableOpacity onPress={() => onMembersPress(eventId)}>
+                  <Text style={styles.seeMembers}>All ({registrations.length})</Text>
+                </TouchableOpacity>
+              </View>
+              <View style={styles.coHostManageCard}>
+                {registrations.slice(0, 8).map((reg: any) => {
+                  const member = reg.user;
+                  const isSelf = member.id === user?.id;
+                  const busy = coHostBusyId === member.id;
+                  return (
+                    <View key={reg.id} style={styles.coHostManageRow}>
+                      <Avatar url={member.avatarUrl} name={member.name} size={38} />
+                      <View style={styles.coHostManageInfo}>
+                        <View style={styles.coHostNameRow}>
+                          <Text style={styles.coHostManageName} numberOfLines={1}>
+                            {member.name}
+                          </Text>
+                          {reg.isCoHost ? (
+                            <View style={styles.coHostBadge}>
+                              <Text style={styles.coHostBadgeText}>Co-Host</Text>
+                            </View>
+                          ) : null}
+                        </View>
+                        <Text style={styles.coHostManageSub} numberOfLines={1}>
+                          {member.city || 'Registered member'}
+                        </Text>
+                      </View>
+                      {!isSelf ? (
+                        <TouchableOpacity
+                          style={[
+                            styles.coHostActionBtn,
+                            reg.isCoHost && styles.coHostActionBtnActive,
+                          ]}
+                          onPress={() => toggleCoHost(member.id, !reg.isCoHost)}
+                          disabled={busy}
+                          activeOpacity={0.8}
+                        >
+                          <Text
+                            style={[
+                              styles.coHostActionText,
+                              reg.isCoHost && styles.coHostActionTextActive,
+                            ]}
+                          >
+                            {busy ? '...' : reg.isCoHost ? 'Remove' : 'Make Co-Host'}
+                          </Text>
+                        </TouchableOpacity>
+                      ) : (
+                        <Text style={styles.hostSelfLabel}>Host</Text>
+                      )}
+                    </View>
+                  );
+                })}
+              </View>
             </View>
           ) : null}
 
@@ -361,9 +461,9 @@ export function EventDetailScreen({ eventId, onBack, onRequireAuth, onCommunityP
             tournament.myEntry ? (
               tournament.status === 'REGISTRATION_OPEN' ? (
                 <Button
-                  title="Withdraw Tournament Entry"
+                  title="Withdraw Entry"
                   variant="outline"
-                  onPress={handleTournamentWithdraw}
+                  onPress={() => setWithdrawModalVisible(true)}
                   loading={actionLoading}
                 />
               ) : (
@@ -381,7 +481,12 @@ export function EventDetailScreen({ eventId, onBack, onRequireAuth, onCommunityP
               />
             )
           ) : event.isRegistered ? (
-            <Button title="Cancel Registration" variant="outline" onPress={cancel} loading={actionLoading} />
+            <Button
+              title="Withdraw Entry"
+              variant="outline"
+              onPress={() => setWithdrawModalVisible(true)}
+              loading={actionLoading}
+            />
           ) : isFull ? (
             <Button title="Sold Out" disabled onPress={() => {}} />
           ) : (
@@ -389,6 +494,21 @@ export function EventDetailScreen({ eventId, onBack, onRequireAuth, onCommunityP
           )}
         </View>
       ) : null}
+
+      <WithdrawModal
+        visible={withdrawModalVisible}
+        title={tournament ? 'Withdraw Tournament Entry' : 'Withdraw from Event'}
+        eventTitle={event.title}
+        loading={actionLoading}
+        onClose={() => setWithdrawModalVisible(false)}
+        onConfirm={(reason) => {
+          if (tournament && tournament.myEntry) {
+            handleTournamentWithdraw(reason);
+          } else {
+            cancelWithReason(reason);
+          }
+        }}
+      />
     </View>
   );
 }
@@ -655,6 +775,105 @@ const styles = StyleSheet.create({
     ...typography.caption,
     color: colors.primary,
     fontWeight: '700',
+  },
+  coHostList: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  coHostChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: 999,
+    paddingVertical: 6,
+    paddingLeft: 6,
+    paddingRight: 10,
+  },
+  coHostChipName: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: colors.text,
+  },
+  coHostBadge: {
+    backgroundColor: '#EEF2FF',
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: 999,
+  },
+  coHostBadgeText: {
+    fontSize: 10,
+    fontWeight: '700',
+    color: colors.primary,
+  },
+  coHostHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 8,
+  },
+  coHostManageCard: {
+    backgroundColor: colors.surface,
+    borderRadius: borderRadius.lg,
+    borderWidth: 1,
+    borderColor: colors.border,
+    paddingHorizontal: 14,
+  },
+  coHostManageRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingVertical: 11,
+    borderBottomWidth: 1,
+    borderBottomColor: '#F1F5F9',
+  },
+  coHostManageInfo: {
+    flex: 1,
+  },
+  coHostNameRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  coHostManageName: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: colors.text,
+    flexShrink: 1,
+  },
+  coHostManageSub: {
+    fontSize: 12,
+    color: colors.textLight,
+    marginTop: 1,
+  },
+  coHostActionBtn: {
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: colors.primary,
+    backgroundColor: colors.primaryLight,
+  },
+  coHostActionBtnActive: {
+    borderColor: colors.border,
+    backgroundColor: '#F1F5F9',
+  },
+  coHostActionText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: colors.primary,
+  },
+  coHostActionTextActive: {
+    color: '#475569',
+  },
+  hostSelfLabel: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: colors.textLight,
+    paddingHorizontal: 8,
   },
   bottom: {
     height: 24,

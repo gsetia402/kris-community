@@ -129,6 +129,7 @@ router.get(
     }
 
     let isRegistered = false;
+    let isCoHost = false;
     let communityMembership = null;
     if (req.userId) {
       const [reg, membership] = await Promise.all([
@@ -141,25 +142,39 @@ router.get(
         }),
       ]);
       isRegistered = reg?.status === 'REGISTERED';
+      isCoHost = isRegistered && Boolean(reg?.isCoHost);
       communityMembership = membership;
     }
 
     const isCommunityOwner = communityMembership?.role === 'OWNER';
-    const registrations = isCommunityOwner
-      ? await prisma.eventRegistration.findMany({
-          where: { eventId: event.id, status: 'REGISTERED' },
-          include: { user: { select: publicUserSelect } },
-          orderBy: { createdAt: 'asc' },
-          take: 50,
-        })
-      : undefined;
+    const isHost = Boolean(req.userId && (event.createdById === req.userId || isCommunityOwner));
+    const canManageEvent = isHost || isCoHost;
+
+    const [coHosts, registrations] = await Promise.all([
+      prisma.eventRegistration.findMany({
+        where: { eventId: event.id, status: 'REGISTERED', isCoHost: true },
+        include: { user: { select: publicUserSelect } },
+        orderBy: { createdAt: 'asc' },
+      }),
+      canManageEvent
+        ? prisma.eventRegistration.findMany({
+            where: { eventId: event.id, status: 'REGISTERED' },
+            include: { user: { select: publicUserSelect } },
+            orderBy: [{ isCoHost: 'desc' }, { createdAt: 'asc' }],
+            take: 100,
+          })
+        : Promise.resolve(undefined),
+    ]);
 
     res.json({
       event: {
         ...event,
         isRegistered,
+        isHost,
+        isCoHost,
+        coHosts: coHosts.map((c) => c.user),
         community: { ...event.community, membership: communityMembership },
-        ...(isCommunityOwner ? { registrations } : {}),
+        ...(canManageEvent ? { registrations } : {}),
       },
     });
   })
@@ -328,11 +343,57 @@ router.post(
 
     const registration = await prisma.eventRegistration.upsert({
       where: { userId_eventId: { userId, eventId: id } },
-      update: { status: 'REGISTERED' },
+      update: { status: 'REGISTERED', withdrawReason: null },
       create: { userId, eventId: id, status: 'REGISTERED' },
     });
 
     res.status(201).json({ registration });
+  })
+);
+
+router.patch(
+  '/:id/registrations/:userId/co-host',
+  authenticate,
+  asyncHandler(async (req: AuthRequest, res) => {
+    const eventId = paramId(req, 'id');
+    const targetUserId = paramId(req, 'userId');
+    const requesterId = req.userId!;
+    const isCoHost = Boolean(req.body?.isCoHost);
+
+    const event = await prisma.event.findUnique({
+      where: { id: eventId },
+      select: { communityId: true, createdById: true },
+    });
+    if (!event) {
+      res.status(404).json({ error: 'Event not found' });
+      return;
+    }
+
+    const membership = await prisma.membership.findUnique({
+      where: { userId_communityId: { userId: requesterId, communityId: event.communityId } },
+      select: { role: true },
+    });
+    const isHost = event.createdById === requesterId || membership?.role === 'OWNER';
+    if (!isHost) {
+      res.status(403).json({ error: 'Only the event host can manage co-hosts' });
+      return;
+    }
+
+    const existing = await prisma.eventRegistration.findUnique({
+      where: { userId_eventId: { userId: targetUserId, eventId } },
+    });
+    if (!existing || existing.status !== 'REGISTERED') {
+      res.status(404).json({ error: 'Member is not registered for this event' });
+      return;
+    }
+
+    const registration = await prisma.eventRegistration.update({
+      where: { userId_eventId: { userId: targetUserId, eventId } },
+      data: { isCoHost },
+      include: { user: { select: publicUserSelect } },
+    });
+
+    res.json({ registration });
   })
 );
 
@@ -343,7 +404,10 @@ router.delete(
     const eventId = paramId(req, 'id');
     const targetUserId = paramId(req, 'userId');
     const ownerId = req.userId!;
-    const event = await prisma.event.findUnique({ where: { id: eventId }, select: { communityId: true } });
+    const event = await prisma.event.findUnique({
+      where: { id: eventId },
+      select: { communityId: true, createdById: true },
+    });
     if (!event) {
       res.status(404).json({ error: 'Event not found' });
       return;
@@ -352,13 +416,13 @@ router.delete(
       where: { userId_communityId: { userId: ownerId, communityId: event.communityId } },
       select: { role: true },
     });
-    if (membership?.role !== 'OWNER') {
-      res.status(403).json({ error: 'Only the community owner can remove event members' });
+    if (membership?.role !== 'OWNER' && event.createdById !== ownerId) {
+      res.status(403).json({ error: 'Only the event host can remove event members' });
       return;
     }
     await prisma.eventRegistration.updateMany({
       where: { eventId, userId: targetUserId },
-      data: { status: 'CANCELLED' },
+      data: { status: 'CANCELLED', isCoHost: false },
     });
     res.status(204).send();
   })
@@ -370,10 +434,17 @@ router.delete(
   asyncHandler(async (req: AuthRequest, res) => {
     const id = paramId(req, 'id');
     const userId = req.userId!;
+    const rawReason =
+      typeof req.body?.reason === 'string'
+        ? req.body.reason
+        : typeof req.query.reason === 'string'
+          ? req.query.reason
+          : '';
+    const withdrawReason = rawReason.trim().slice(0, 500) || null;
 
     await prisma.eventRegistration.updateMany({
       where: { userId, eventId: id },
-      data: { status: 'CANCELLED' },
+      data: { status: 'CANCELLED', isCoHost: false, withdrawReason },
     });
 
     res.status(204).send();

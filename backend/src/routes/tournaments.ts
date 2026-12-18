@@ -78,13 +78,27 @@ function computeStandings(entries: any[], matches: any[]) {
   });
 }
 
-async function isOrganizerForCommunity(userId: string | undefined, communityId: string) {
+async function isOrganizerForCommunity(userId: string | undefined, communityId: string, eventId?: string) {
   if (!userId) return false;
   const membership = await prisma.membership.findUnique({
     where: { userId_communityId: { userId, communityId } },
     select: { role: true },
   });
-  return membership?.role === 'OWNER' || membership?.role === 'ORGANIZER';
+  if (membership?.role === 'OWNER' || membership?.role === 'ORGANIZER') {
+    return true;
+  }
+  if (eventId) {
+    const [event, reg] = await Promise.all([
+      prisma.event.findUnique({ where: { id: eventId }, select: { createdById: true } }),
+      prisma.eventRegistration.findUnique({
+        where: { userId_eventId: { userId, eventId } },
+        select: { status: true, isCoHost: true },
+      }),
+    ]);
+    if (event?.createdById === userId) return true;
+    if (reg?.status === 'REGISTERED' && reg?.isCoHost) return true;
+  }
+  return false;
 }
 
 async function buildTournamentResponse(tournamentId: string, userId?: string) {
@@ -94,7 +108,7 @@ async function buildTournamentResponse(tournamentId: string, userId?: string) {
   });
   if (!tournament) return null;
 
-  const isOrganizer = await isOrganizerForCommunity(userId, tournament.event.communityId);
+  const isOrganizer = await isOrganizerForCommunity(userId, tournament.event.communityId, tournament.event.id);
   const myEntry = userId ? tournament.entries.find((e) => e.captainId === userId) || null : null;
   const winnerEntry = tournament.winnerEntryId
     ? tournament.entries.find((e) => e.id === tournament.winnerEntryId) || null
@@ -248,12 +262,20 @@ router.delete(
       return;
     }
 
+    const rawReason =
+      typeof req.body?.reason === 'string'
+        ? req.body.reason
+        : typeof req.query.reason === 'string'
+          ? req.query.reason
+          : '';
+    const withdrawReason = rawReason.trim().slice(0, 500) || null;
+
     await prisma.tournamentEntry.deleteMany({
       where: { tournamentId: id, captainId: userId },
     });
     await prisma.eventRegistration.updateMany({
       where: { userId, eventId: tournament.event.id },
-      data: { status: 'CANCELLED' },
+      data: { status: 'CANCELLED', isCoHost: false, withdrawReason },
     });
 
     const updated = await buildTournamentResponse(id, userId);
@@ -277,7 +299,7 @@ router.delete(
       res.status(404).json({ error: 'Tournament not found' });
       return;
     }
-    if (!(await isOrganizerForCommunity(userId, tournament.event.communityId))) {
+    if (!(await isOrganizerForCommunity(userId, tournament.event.communityId, tournament.event.id))) {
       res.status(403).json({ error: 'Only community owners or organizers can remove entries' });
       return;
     }
@@ -310,7 +332,7 @@ router.post(
     const tournament = await prisma.tournament.findUnique({
       where: { id },
       include: {
-        event: { select: { communityId: true } },
+        event: { select: { id: true, communityId: true } },
         entries: { orderBy: { createdAt: 'asc' } },
       },
     });
@@ -318,7 +340,7 @@ router.post(
       res.status(404).json({ error: 'Tournament not found' });
       return;
     }
-    if (!(await isOrganizerForCommunity(userId, tournament.event.communityId))) {
+    if (!(await isOrganizerForCommunity(userId, tournament.event.communityId, tournament.event.id))) {
       res.status(403).json({ error: 'Only community owners or organizers can generate fixtures' });
       return;
     }
@@ -453,13 +475,13 @@ router.patch(
 
     const tournament = await prisma.tournament.findUnique({
       where: { id },
-      include: { event: { select: { communityId: true } } },
+      include: { event: { select: { id: true, communityId: true } } },
     });
     if (!tournament) {
       res.status(404).json({ error: 'Tournament not found' });
       return;
     }
-    if (!(await isOrganizerForCommunity(userId, tournament.event.communityId))) {
+    if (!(await isOrganizerForCommunity(userId, tournament.event.communityId, tournament.event.id))) {
       res.status(403).json({ error: 'Only community owners or organizers can record match scores' });
       return;
     }

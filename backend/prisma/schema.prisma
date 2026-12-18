@@ -223,13 +223,15 @@ model EventTag {
 }
 
 model EventRegistration {
-  id        String   @id @default(uuid())
-  userId    String
-  eventId   String
-  status    String   @default("REGISTERED")
-  createdAt DateTime @default(now())
-  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  event     Event    @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  id             String   @id @default(uuid())
+  userId         String
+  eventId        String
+  status         String   @default("REGISTERED")
+  isCoHost       Boolean  @default(false)
+  withdrawReason String?
+  createdAt      DateTime @default(now())
+  user           User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  event          Event    @relation(fields: [eventId], references: [id], onDelete: Cascade)
 
   @@unique([userId, eventId])
 }

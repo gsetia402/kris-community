@@ -31,7 +31,8 @@ export const tournamentsApi = {
   get: (id: string) => api.get(`/tournaments/${id}`),
   registerEntry: (id: string, data: RegisterTournamentEntryInput) =>
     api.post(`/tournaments/${id}/entries`, data),
-  withdraw: (id: string) => api.delete(`/tournaments/${id}/entries/me`),
+  withdraw: (id: string, reason?: string) =>
+    api.delete(`/tournaments/${id}/entries/me`, { data: reason ? { reason } : undefined }),
   removeEntry: (id: string, entryId: string) =>
     api.delete(`/tournaments/${id}/entries/${entryId}`),
   generateFixtures: (id: string) =>

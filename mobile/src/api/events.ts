@@ -30,7 +30,10 @@ export const eventsApi = {
   create: (communityId: string, data: CreateEventInput) =>
     api.post(`/events/communities/${communityId}/events`, data),
   register: (id: string) => api.post(`/events/${id}/register`),
-  cancel: (id: string) => api.delete(`/events/${id}/register`),
+  cancel: (id: string, reason?: string) =>
+    api.delete(`/events/${id}/register`, { data: reason ? { reason } : undefined }),
+  setCoHost: (eventId: string, userId: string, isCoHost: boolean) =>
+    api.patch(`/events/${eventId}/registrations/${userId}/co-host`, { isCoHost }),
   removeRegistration: (eventId: string, userId: string) =>
     api.delete(`/events/${eventId}/registrations/${userId}`),
 };

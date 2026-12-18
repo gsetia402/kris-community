@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useRef, useCallback } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   View,
   Text,
@@ -8,10 +8,11 @@ import {
   TouchableOpacity,
   Alert,
   Image,
-  TextInput,
-  LayoutChangeEvent,
+  Platform,
+  Share,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAuth } from '../context/AuthContext';
 import { communitiesApi } from '../api/communities';
 import { eventsApi } from '../api/events';
@@ -25,8 +26,8 @@ import { pickImage, toDataUri } from '../lib/images';
 import { getEventAvailability } from '../lib/availability';
 import { colors, typography, spacing, borderRadius, shadows } from '../theme';
 
-const TABS = ['About', 'Events', 'Members', 'Posts', 'Gallery'];
-const AVATAR_LIMIT = 4;
+type TabKey = 'About' | 'Events' | 'Members' | 'Gallery';
+const TABS: TabKey[] = ['About', 'Events', 'Members', 'Gallery'];
 
 interface Props {
   communityId: string;
@@ -48,16 +49,14 @@ export function CommunityDetailScreen({
   onMembersPress,
 }: Props) {
   const { user } = useAuth();
-  const scrollRef = useRef<ScrollView>(null);
+  const insets = useSafeAreaInsets();
   const [community, setCommunity] = useState<any>(null);
   const [events, setEvents] = useState<any[]>([]);
   const [members, setMembers] = useState<any[]>([]);
   const [media, setMedia] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [actionLoading, setActionLoading] = useState(false);
-  const [activeTab, setActiveTab] = useState('About');
-  const [positions, setPositions] = useState<Record<string, number>>({});
-  const [tabBarHeight, setTabBarHeight] = useState(0);
+  const [activeTab, setActiveTab] = useState<TabKey>('About');
   const [uploading, setUploading] = useState(false);
   const [isWishlisted, setIsWishlisted] = useState(false);
 
@@ -70,31 +69,21 @@ export function CommunityDetailScreen({
       const [cRes, eRes, mRes, mediaRes, wishRes] = await Promise.all([
         communitiesApi.get(communityId),
         eventsApi.communityEvents(communityId),
-        user ? communitiesApi.members(communityId).catch(() => ({ data: { members: [] } })) : Promise.resolve({ data: { members: [] } }),
+        user
+          ? communitiesApi.members(communityId).catch(() => ({ data: { members: [] } }))
+          : Promise.resolve({ data: { members: [] } }),
         communitiesApi.media(communityId),
-        user ? wishlistApi.list().catch(() => ({ data: { communities: [] } })) : Promise.resolve({ data: { communities: [] } }),
+        user
+          ? wishlistApi.list().catch(() => ({ data: { communities: [] } }))
+          : Promise.resolve({ data: { communities: [] } }),
       ]);
       setCommunity(cRes.data.community);
-      setEvents(eRes.data.events);
-      setMembers(mRes.data.members);
-      setMedia(mediaRes.data.media);
+      setEvents(eRes.data.events || []);
+      setMembers(mRes.data.members || []);
+      setMedia(mediaRes.data.media || []);
       setIsWishlisted((wishRes.data.communities || []).some((item: any) => item.id === communityId));
     } finally {
       setLoading(false);
-    }
-  }
-
-  const onSectionLayout = useCallback((tab: string) => (e: LayoutChangeEvent) => {
-    if (e && e.persist) e.persist();
-    const y = e.nativeEvent?.layout?.y ?? 0;
-    setPositions((prev) => ({ ...prev, [tab]: y }));
-  }, []);
-
-  function scrollToTab(tab: string) {
-    setActiveTab(tab);
-    const y = positions[tab];
-    if (y !== undefined && scrollRef.current) {
-      scrollRef.current.scrollTo({ y: Math.max(y - tabBarHeight, 0), animated: true });
     }
   }
 
@@ -108,7 +97,7 @@ export function CommunityDetailScreen({
       await communitiesApi.join(communityId);
       await load();
     } catch (err: any) {
-      Alert.alert('Error', err.response?.data?.error || 'Could not join');
+      Alert.alert('Error', err.response?.data?.error || 'Could not join community');
     } finally {
       setActionLoading(false);
     }
@@ -119,15 +108,24 @@ export function CommunityDetailScreen({
       onRequireAuth?.();
       return;
     }
-    setActionLoading(true);
-    try {
-      await communitiesApi.leave(communityId);
-      await load();
-    } catch (err: any) {
-      Alert.alert('Error', err.response?.data?.error || 'Could not leave');
-    } finally {
-      setActionLoading(false);
-    }
+    Alert.alert('Leave community', `Are you sure you want to leave ${community?.name || 'this community'}?`, [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Leave',
+        style: 'destructive',
+        onPress: async () => {
+          setActionLoading(true);
+          try {
+            await communitiesApi.leave(communityId);
+            await load();
+          } catch (err: any) {
+            Alert.alert('Error', err.response?.data?.error || 'Could not leave community');
+          } finally {
+            setActionLoading(false);
+          }
+        },
+      },
+    ]);
   }
 
   async function toggleWishlist() {
@@ -138,368 +136,494 @@ export function CommunityDetailScreen({
     try {
       if (isWishlisted) await wishlistApi.removeCommunity(communityId);
       else await wishlistApi.addCommunity(communityId);
-      setIsWishlisted((value) => !value);
+      setIsWishlisted((v) => !v);
     } catch (err: any) {
-      Alert.alert('Error', err.response?.data?.error || 'Could not update wishlist');
+      Alert.alert('Error', err.response?.data?.error || 'Could not update saved communities');
     }
   }
 
-  async function updateImage(type: 'logoUrl' | 'coverImageUrl') {
-    const picked = await pickImage({
-      allowsEditing: true,
-      aspect: type === 'logoUrl' ? [1, 1] : [16, 9],
-      quality: 0.6,
-    });
-    if (!picked) return;
+  async function shareCommunity() {
+    try {
+      await Share.share({
+        message: `Check out ${community?.name || 'this community'} on KRIS Community!`,
+      });
+    } catch {
+      // ignore cancelled share
+    }
+  }
 
+  async function addPhoto() {
+    if (!user) {
+      onRequireAuth?.();
+      return;
+    }
+    const asset = await pickImage();
+    if (!asset) return;
     setUploading(true);
     try {
-      const url = toDataUri(picked);
-      await communitiesApi.update(communityId, { [type]: url });
+      await communitiesApi.addMedia(communityId, toDataUri(asset));
       await load();
     } catch (err: any) {
-      Alert.alert('Error', err.response?.data?.error || 'Could not upload image');
+      Alert.alert('Error', err.response?.data?.error || 'Could not upload photo');
     } finally {
       setUploading(false);
     }
-  }
-
-  async function addGalleryImage() {
-    const picked = await pickImage({ allowsEditing: false, quality: 0.6 });
-    if (!picked) return;
-
-    setUploading(true);
-    try {
-      const url = toDataUri(picked);
-      await communitiesApi.addMedia(communityId, url);
-      const mediaRes = await communitiesApi.media(communityId);
-      setMedia(mediaRes.data.media);
-    } catch (err: any) {
-      Alert.alert('Error', err.response?.data?.error || 'Could not upload image');
-    } finally {
-      setUploading(false);
-    }
-  }
-
-  async function removeMedia(mediaId: string) {
-    Alert.alert('Remove photo', 'Are you sure?', [
-      { text: 'Cancel', style: 'cancel' },
-      {
-        text: 'Remove',
-        style: 'destructive',
-        onPress: async () => {
-          try {
-            await communitiesApi.deleteMedia(communityId, mediaId);
-            setMedia((prev) => prev.filter((m) => m.id !== mediaId));
-          } catch (err: any) {
-            Alert.alert('Error', err.response?.data?.error || 'Could not remove');
-          }
-        },
-      },
-    ]);
-  }
-
-  async function removeMember(targetUserId: string) {
-    Alert.alert('Remove member', 'Are you sure?', [
-      { text: 'Cancel', style: 'cancel' },
-      {
-        text: 'Remove',
-        style: 'destructive',
-        onPress: async () => {
-          try {
-            await communitiesApi.removeMember(communityId, targetUserId);
-            await load();
-          } catch (err: any) {
-            Alert.alert('Error', err.response?.data?.error || 'Could not remove');
-          }
-        },
-      },
-    ]);
   }
 
   if (loading || !community) return <Loading />;
 
-  const membershipRole = community.membership?.role;
-  const isOwner = membershipRole === 'OWNER';
-  const isOrganizer = membershipRole === 'ORGANIZER';
-  const canManage = isOwner || isOrganizer;
-  const isMember = community.isMember || membershipRole === 'MEMBER' || isOrganizer || isOwner;
-  const visibleTabs = isOwner ? TABS : TABS.filter((tab) => tab !== 'Members');
+  const membership = community.membership;
+  const isMember = membership?.status === 'JOINED';
+  const isPending = membership?.status === 'PENDING';
+  const isOwnerOrOrganizer =
+    membership?.role === 'OWNER' || membership?.role === 'ORGANIZER';
 
-  const createdAt = new Date(community.createdAt).toLocaleDateString('default', {
-    month: 'short',
-    year: 'numeric',
-  });
   const now = Date.now();
-  const upcomingEvents = events
-    .filter((event) => event.startTime && new Date(event.startTime).getTime() >= now)
-    .sort((a, b) => new Date(a.startTime).getTime() - new Date(b.startTime).getTime());
-  const pastEvents = events
-    .filter((event) => !event.startTime || new Date(event.startTime).getTime() < now)
-    .sort((a, b) => new Date(b.startTime || 0).getTime() - new Date(a.startTime || 0).getTime());
-  const displayEvents = [...upcomingEvents, ...pastEvents].slice(0, 5);
+  const upcomingEvents = events.filter(
+    (e) => !e.startTime || new Date(e.startTime).getTime() >= now
+  );
+  const memberCount = community._count?.memberships ?? members.length ?? 0;
+  const accessLabel =
+    community.membershipType === 'PAID' && community.membershipFee
+      ? `₹${community.membershipFee}`
+      : 'Free';
+  const joinLabel = community.joinType === 'APPROVAL' ? 'Approval' : 'Open';
+
+  function renderEventCard(e: any) {
+    const start = e.startTime ? new Date(e.startTime) : null;
+    const month = start ? start.toLocaleString('default', { month: 'short' }).toUpperCase() : 'TBA';
+    const day = start ? String(start.getDate()) : '--';
+    const timeStr = start
+      ? start.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+      : 'Time TBA';
+    const availability = getEventAvailability(e);
+
+    return (
+      <TouchableOpacity
+        key={e.id}
+        style={styles.eventCard}
+        activeOpacity={0.88}
+        onPress={() => onEventPress(e.id)}
+      >
+        <View style={styles.eventDateBox}>
+          <Text style={styles.eventDateMonth}>{month}</Text>
+          <Text style={styles.eventDateDay}>{day}</Text>
+        </View>
+        <View style={styles.eventBody}>
+          <View style={styles.eventTopRow}>
+            <Text style={styles.eventTitle} numberOfLines={1}>
+              {e.title}
+            </Text>
+            {e.tournament ? (
+              <View style={styles.tournamentPill}>
+                <Text style={styles.tournamentPillText}>🏆</Text>
+              </View>
+            ) : null}
+          </View>
+          <View style={styles.eventMetaRow}>
+            <Ionicons name="time-outline" size={13} color={colors.textLight} />
+            <Text style={styles.eventMetaText} numberOfLines={1}>
+              {timeStr}
+              {e.location ? `  •  ${e.location}` : ''}
+            </Text>
+          </View>
+          <View style={styles.eventFooterRow}>
+            <View style={styles.priceBadge}>
+              <Text style={styles.priceBadgeText}>
+                {e.type === 'PAID' && e.price ? `₹${e.price}` : 'Free'}
+              </Text>
+            </View>
+            <Text
+              style={[
+                styles.availabilityText,
+                availability.tone === 'soldOut'
+                  ? styles.availabilitySoldOut
+                  : availability.tone === 'fillingFast'
+                    ? styles.availabilityFast
+                    : styles.availabilityOpen,
+              ]}
+            >
+              {availability.label}
+            </Text>
+          </View>
+        </View>
+        <Ionicons name="chevron-forward" size={18} color={colors.textLight} />
+      </TouchableOpacity>
+    );
+  }
 
   return (
     <View style={styles.container}>
       <ScrollView
-        ref={scrollRef}
         style={styles.scroll}
-
-        showsVerticalScrollIndicator={false}
+        contentContainerStyle={styles.scrollContent}
+        showsVerticalScrollIndicator={Platform.OS === 'web'}
       >
-        <View style={styles.header}>
-          <Image
-            source={{ uri: community.coverImageUrl || community.logoUrl }}
-            style={styles.cover}
-            resizeMode="cover"
-          />
-          <View style={styles.coverOverlay} />
+        {/* Hero Cover */}
+        <View style={styles.heroWrap}>
+          {community.coverImageUrl ? (
+            <Image source={{ uri: community.coverImageUrl }} style={styles.heroImage} resizeMode="cover" />
+          ) : (
+            <View style={[styles.heroImage, styles.heroFallback]}>
+              <Text style={styles.heroFallbackInitial}>
+                {(community.name || 'K').charAt(0).toUpperCase()}
+              </Text>
+            </View>
+          )}
+          <View style={styles.heroScrim} />
 
-          <View style={styles.topBar}>
-            <TouchableOpacity onPress={onBack} style={styles.iconBtn}>
-              <Ionicons name="arrow-back" size={20} color="#fff" />
+          {/* Floating Top Controls */}
+          <View style={[styles.topBar, { top: Math.max(insets.top, 14) + 6 }]}>
+            <TouchableOpacity onPress={onBack} style={styles.circleBtn} activeOpacity={0.85}>
+              <Ionicons name="arrow-back" size={20} color="#FFFFFF" />
             </TouchableOpacity>
-            <View style={styles.topActions}>
-              <TouchableOpacity style={styles.iconBtn}>
-                <Ionicons name="share-outline" size={20} color="#fff" />
+            <View style={styles.topBarRight}>
+              <TouchableOpacity onPress={toggleWishlist} style={styles.circleBtn} activeOpacity={0.85}>
+                <Ionicons
+                  name={isWishlisted ? 'heart' : 'heart-outline'}
+                  size={20}
+                  color={isWishlisted ? '#FB7185' : '#FFFFFF'}
+                />
               </TouchableOpacity>
-              <TouchableOpacity onPress={toggleWishlist} style={[styles.iconBtn, { marginLeft: spacing.sm }]}>
-                <Ionicons name={isWishlisted ? 'heart' : 'heart-outline'} size={20} color={isWishlisted ? colors.primary : '#fff'} />
-              </TouchableOpacity>
-              <TouchableOpacity style={[styles.iconBtn, { marginLeft: spacing.sm }]}>
-                <Ionicons name="ellipsis-horizontal" size={20} color="#fff" />
+              <TouchableOpacity onPress={shareCommunity} style={styles.circleBtn} activeOpacity={0.85}>
+                <Ionicons name="share-social-outline" size={20} color="#FFFFFF" />
               </TouchableOpacity>
             </View>
           </View>
-
-          {isOwner && (
-            <TouchableOpacity
-              style={styles.editCoverBtn}
-              onPress={() => updateImage('coverImageUrl')}
-              disabled={uploading}
-            >
-              <Ionicons name="camera" size={16} color="#fff" />
-            </TouchableOpacity>
-          )}
         </View>
 
-        <View style={styles.card}>
-          <View style={styles.brandRow}>
-            <TouchableOpacity
-              onPress={() => isOwner && updateImage('logoUrl')}
-              activeOpacity={isOwner ? 0.8 : 1}
-              disabled={!isOwner || uploading}
-              style={styles.logoWrap}
-            >
-              <Image
-                source={{ uri: community.logoUrl }}
-                style={styles.logo}
-                resizeMode="cover"
-              />
-              {isOwner && (
-                <View style={styles.editLogoBadge}>
-                  <Ionicons name="camera" size={12} color="#fff" />
-                </View>
+        {/* Rounded Sheet Body overlapping hero */}
+        <View style={styles.sheet}>
+          {/* Identity Row */}
+          <View style={styles.identityRow}>
+            <View style={styles.logoFrame}>
+              {community.logoUrl ? (
+                <Image source={{ uri: community.logoUrl }} style={styles.logoImg} />
+              ) : (
+                <Avatar name={community.name} size={64} />
               )}
-            </TouchableOpacity>
-
-            <View style={styles.titleBlock}>
-              <Text style={styles.name}>{community.name}</Text>
-              {isOwner ? (
-                <View style={styles.ownerBadge}>
-                  <Text style={styles.ownerBadgeText}>Owner</Text>
-                </View>
-              ) : null}
+            </View>
+            <View style={styles.identityText}>
+              <View style={styles.titleRow}>
+                <Text style={styles.communityName} numberOfLines={2}>
+                  {community.name}
+                </Text>
+              </View>
               <View style={styles.locationRow}>
                 <Ionicons name="location-outline" size={14} color={colors.textLight} />
-                <Text style={styles.location}>{community.city || 'Global'}</Text>
-              </View>
-              <View style={styles.memberRow}>
-                <View style={styles.avatars}>
-                  {members.slice(0, AVATAR_LIMIT).map((m: any, i: number) => (
-                    <View key={m.id} style={[styles.miniAvatarWrap, { marginLeft: i > 0 ? -12 : 0 }]}>
-                      <Avatar url={m.user.avatarUrl} name={m.user.name} size={28} />
-                    </View>
-                  ))}
-                </View>
-                <Text style={styles.memberCount}>{community._count?.memberships || 0} members</Text>
+                <Text style={styles.locationText}>
+                  {community.city || 'Community'}
+                </Text>
+                <View style={styles.dot} />
+                <Ionicons
+                  name={community.isPublic ? 'globe-outline' : 'lock-closed-outline'}
+                  size={13}
+                  color={colors.textLight}
+                />
+                <Text style={styles.locationText}>
+                  {community.isPublic ? 'Public' : 'Private'}
+                </Text>
               </View>
             </View>
-
-            {isOwner ? (
-              <TouchableOpacity onPress={() => onCreateEvent(communityId)} disabled={actionLoading} style={styles.ownerEventButton} activeOpacity={0.85}>
-                {actionLoading ? <ActivityIndicator color="#fff" /> : <><Ionicons name="add" size={18} color="#fff" /><Text style={styles.ownerEventText}>Event</Text></>}
-              </TouchableOpacity>
-            ) : isMember ? (
-              <Button title="Leave" variant="outline" onPress={() => Alert.alert('Leave community?', `You will leave ${community.name}.`, [{ text: 'Cancel', style: 'cancel' }, { text: 'Leave', style: 'destructive', onPress: leave }])} loading={actionLoading} style={styles.ctaBtn} />
-            ) : (
-              <Button title="Join" onPress={() => Alert.alert('Join community?', `Join ${community.name}?`, [{ text: 'Cancel', style: 'cancel' }, { text: 'Join', onPress: join }])} loading={actionLoading} style={styles.ctaBtn} />
-            )}
           </View>
 
-          <View style={styles.tabBar} onLayout={(e) => { if (e && e.persist) e.persist(); setTabBarHeight(e.nativeEvent?.layout?.height ?? 0); }}>
-            {visibleTabs.map((tab) => (
-              <TouchableOpacity
-                key={tab}
-                onPress={() => scrollToTab(tab)}
-                style={styles.tab}
-                activeOpacity={0.7}
-              >
-                <Text style={[styles.tabText, activeTab === tab && styles.tabTextActive]}>{tab}</Text>
-                {activeTab === tab && <View style={styles.tabLine} />}
-              </TouchableOpacity>
-            ))}
+          {/* Quick Stats Strip */}
+          <View style={styles.statsStrip}>
+            <TouchableOpacity
+              style={styles.statTile}
+              activeOpacity={0.8}
+              onPress={() => setActiveTab('Members')}
+            >
+              <Text style={styles.statValue}>{memberCount}</Text>
+              <Text style={styles.statLabel}>Members</Text>
+            </TouchableOpacity>
+            <View style={styles.statDivider} />
+            <TouchableOpacity
+              style={styles.statTile}
+              activeOpacity={0.8}
+              onPress={() => setActiveTab('Events')}
+            >
+              <Text style={styles.statValue}>{upcomingEvents.length}</Text>
+              <Text style={styles.statLabel}>Upcoming</Text>
+            </TouchableOpacity>
+            <View style={styles.statDivider} />
+            <View style={styles.statTile}>
+              <Text style={styles.statValue}>{accessLabel}</Text>
+              <Text style={styles.statLabel}>{joinLabel}</Text>
+            </View>
           </View>
-        </View>
 
-        <View style={styles.sections}>
-          <View onLayout={onSectionLayout('About')}>
-            <Text style={styles.sectionTitle}>About</Text>
-            <Text style={styles.description}>{community.description || 'No description yet.'}</Text>
-
-            <View style={styles.tags}>
-              {community.tags?.map((t: any) => (
+          {/* Tags */}
+          {community.tags?.length ? (
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.tagsScroll}
+            >
+              {community.tags.map((t: any) => (
                 <TagChip key={t.tag.id} label={t.tag.name} icon={t.tag.icon} />
               ))}
-              {community.purposes?.map((p: string) => (
-                <TagChip key={p} label={p} />
-              ))}
-            </View>
+            </ScrollView>
+          ) : null}
 
-            <View style={styles.metaList}>
-              <View style={styles.metaItem}>
-                <Ionicons name="location-outline" size={18} color={colors.primary} />
-                <Text style={styles.metaText}>{community.city || 'Location not set'}</Text>
-              </View>
-              <View style={styles.metaItem}>
-                <Ionicons name="earth-outline" size={18} color={colors.primary} />
-                <Text style={styles.metaText}>{community.isPublic ? 'Open to all' : 'Private'}</Text>
-              </View>
-              <View style={styles.metaItem}>
-                <Ionicons name="calendar-outline" size={18} color={colors.primary} />
-                <Text style={styles.metaText}>Created {createdAt}</Text>
-              </View>
-            </View>
+          {/* Modern Pill Segmented Tabs */}
+          <View style={styles.tabTrack}>
+            {TABS.map((tab) => {
+              const active = activeTab === tab;
+              const badge =
+                tab === 'Events'
+                  ? events.length
+                  : tab === 'Gallery'
+                    ? media.length
+                    : null;
+              return (
+                <TouchableOpacity
+                  key={tab}
+                  style={[styles.tabPill, active && styles.tabPillActive]}
+                  onPress={() => setActiveTab(tab)}
+                  activeOpacity={0.85}
+                >
+                  <Text style={[styles.tabText, active && styles.tabTextActive]}>
+                    {tab}
+                    {badge ? ` (${badge})` : ''}
+                  </Text>
+                </TouchableOpacity>
+              );
+            })}
           </View>
 
-          <View onLayout={onSectionLayout('Events')}>
-            <View style={styles.sectionHeader}>
-              <Text style={styles.sectionTitle}>Events</Text>
-              <TouchableOpacity onPress={() => onEventsPress(communityId)}>
-                <Text style={styles.seeAll}>See all <Ionicons name="chevron-forward" size={12} color={colors.primary} /></Text>
-              </TouchableOpacity>
-            </View>
-            {displayEvents.length === 0 ? (
-              <EmptyState title="No events yet" message={canManage ? 'Create the first event.' : 'Check back soon.'} />
-            ) : (
-              displayEvents.map((event: any) => {
-                const isPast = !event.startTime || new Date(event.startTime).getTime() < now;
-                const availability = getEventAvailability(event);
-                const availabilityColor =
-                  availability.tone === 'soldOut'
-                    ? '#DC2626'
-                    : availability.tone === 'fillingFast'
-                      ? '#B45309'
-                      : colors.textLight;
-                return (
-                  <TouchableOpacity
-                    key={event.id}
-                    activeOpacity={0.9}
-                    onPress={() => onEventPress(event.id)}
-                    style={[styles.eventRow, isPast && styles.pastEventRow]}
-                  >
-                    {event.coverImageUrl ? (
-                      <Image source={{ uri: event.coverImageUrl }} style={styles.eventThumb} />
-                    ) : (
-                      <View style={[styles.eventThumb, styles.eventThumbFallback]}><Text style={styles.eventEmoji}>🎉</Text></View>
-                    )}
-                    <View style={styles.eventBody}>
-                      <Text style={styles.eventTitle} numberOfLines={1}>{event.title}</Text>
-                      <View style={styles.eventMeta}>
-                        <Ionicons name="calendar-outline" size={12} color={colors.textLight} />
-                        <Text style={styles.eventMetaText}>{event.startTime ? new Date(event.startTime).toLocaleDateString('default', { weekday: 'short', day: 'numeric', month: 'short' }) : 'TBA'}{' • '}{event.startTime ? new Date(event.startTime).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : ''}</Text>
-                      </View>
-                      <View style={styles.eventMeta}>
-                        <Ionicons name="location-outline" size={12} color={colors.textLight} />
-                        <Text style={styles.eventMetaText} numberOfLines={1}>{event.location || 'TBD'}</Text>
-                      </View>
-                      <View style={styles.eventGoing}>
-                        <Text style={[styles.eventGoingText, { color: availabilityColor, fontWeight: availability.tone === 'normal' ? '500' : '700' }]}>
-                          {availability.label}
-                        </Text>
-                      </View>
+          {/* TAB 1: ABOUT */}
+          {activeTab === 'About' ? (
+            <View style={styles.tabPanel}>
+              <View style={styles.card}>
+                <Text style={styles.cardTitle}>About this community</Text>
+                <Text style={styles.bodyText}>
+                  {community.description || 'Welcome to our community! Join us to discover upcoming events, tournaments, and local meetups.'}
+                </Text>
+              </View>
+
+              {community.owner ? (
+                <View style={styles.card}>
+                  <Text style={styles.cardTitle}>Hosted by</Text>
+                  <View style={styles.hostRow}>
+                    <Avatar url={community.owner.avatarUrl} name={community.owner.name} size={46} />
+                    <View style={styles.hostInfo}>
+                      <Text style={styles.hostName}>{community.owner.name}</Text>
+                      <Text style={styles.hostMeta}>
+                        Community Founder{community.owner.city ? ` • ${community.owner.city}` : ''}
+                      </Text>
                     </View>
-                    <Ionicons name="chevron-forward" size={20} color={colors.textMuted} />
-                  </TouchableOpacity>
-                );
-              })
-            )}
-          </View>
-
-          {isOwner ? (
-            <View onLayout={onSectionLayout('Members')}>
-              <View style={styles.sectionHeader}>
-                <Text style={styles.sectionTitle}>Members</Text>
-                {members.length > 0 ? (
-                  <TouchableOpacity onPress={() => onMembersPress(communityId)}>
-                    <Text style={styles.seeAll}>See all</Text>
-                  </TouchableOpacity>
-                ) : null}
-              </View>
-              {members.length === 0 ? (
-                <EmptyState title="No members yet" message="Be the first to join." />
-              ) : (
-                members.slice(0, AVATAR_LIMIT).map((m: any) => (
-                  <View key={m.id} style={styles.memberItem}>
-                    <View style={styles.memberItemInfo}>
-                      <Avatar url={m.user.avatarUrl} name={m.user.name} size={44} />
-                      <View style={styles.memberItemText}>
-                        <Text style={styles.memberItemName}>{m.user.name}</Text>
-                        <Text style={styles.memberItemRole}>{m.role}</Text>
-                      </View>
+                    <View style={styles.hostBadge}>
+                      <Ionicons name="shield-checkmark" size={14} color={colors.primary} />
+                      <Text style={styles.hostBadgeText}>Host</Text>
                     </View>
                   </View>
-                ))
+                </View>
+              ) : null}
+
+              {upcomingEvents.length > 0 ? (
+                <View style={styles.sectionBlock}>
+                  <View style={styles.sectionHeader}>
+                    <Text style={styles.sectionTitle}>Upcoming Events</Text>
+                    <TouchableOpacity onPress={() => setActiveTab('Events')}>
+                      <Text style={styles.sectionLink}>See all</Text>
+                    </TouchableOpacity>
+                  </View>
+                  {upcomingEvents.slice(0, 2).map(renderEventCard)}
+                </View>
+              ) : null}
+
+              {community.guidelines ? (
+                <View style={styles.guidelinesCard}>
+                  <View style={styles.guidelinesHeader}>
+                    <Ionicons name="document-text-outline" size={18} color={colors.primary} />
+                    <Text style={styles.guidelinesTitle}>Community Guidelines</Text>
+                  </View>
+                  <Text style={styles.bodyText}>{community.guidelines}</Text>
+                </View>
+              ) : null}
+            </View>
+          ) : null}
+
+          {/* TAB 2: EVENTS */}
+          {activeTab === 'Events' ? (
+            <View style={styles.tabPanel}>
+              {isOwnerOrOrganizer ? (
+                <TouchableOpacity
+                  style={styles.createEventBanner}
+                  activeOpacity={0.85}
+                  onPress={() => onCreateEvent(communityId)}
+                >
+                  <View style={styles.createEventIcon}>
+                    <Ionicons name="add" size={20} color="#FFFFFF" />
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.createEventTitle}>Host a new event or tournament</Text>
+                    <Text style={styles.createEventSub}>Publish directly to {community.name}</Text>
+                  </View>
+                  <Ionicons name="chevron-forward" size={18} color={colors.primary} />
+                </TouchableOpacity>
+              ) : null}
+
+              {events.length === 0 ? (
+                <EmptyState
+                  title="No events yet"
+                  message="Upcoming meetups and tournaments will appear here."
+                />
+              ) : (
+                <>
+                  {events.map(renderEventCard)}
+                  {events.length > 5 ? (
+                    <TouchableOpacity
+                      style={styles.outlineLinkBtn}
+                      onPress={() => onEventsPress(communityId)}
+                    >
+                      <Text style={styles.outlineLinkText}>View full schedule</Text>
+                    </TouchableOpacity>
+                  ) : null}
+                </>
               )}
             </View>
           ) : null}
 
-          <View onLayout={onSectionLayout('Posts')}>
-            <Text style={styles.sectionTitle}>Posts</Text>
-            <EmptyState title="Posts coming soon" message="Community posts will appear here." />
-          </View>
-
-          <View onLayout={onSectionLayout('Gallery')}>
-            <View style={styles.sectionHeader}>
-              <Text style={styles.sectionTitle}>Gallery</Text>
-              {canManage && (
-                <TouchableOpacity onPress={addGalleryImage} disabled={uploading}>
-                  <Text style={styles.seeAll}>+ Add photo</Text>
-                </TouchableOpacity>
+          {/* TAB 3: MEMBERS */}
+          {activeTab === 'Members' ? (
+            <View style={styles.tabPanel}>
+              {!user ? (
+                <View style={styles.guestCard}>
+                  <Ionicons name="people-outline" size={32} color={colors.primary} />
+                  <Text style={styles.guestTitle}>Sign in to view members</Text>
+                  <Text style={styles.guestSub}>
+                    Join {community.name} to connect with {memberCount} local members.
+                  </Text>
+                  <Button title="Sign In with Google" onPress={() => onRequireAuth?.()} />
+                </View>
+              ) : members.length === 0 ? (
+                <EmptyState
+                  title="No members yet"
+                  message="Be the first to join this community."
+                />
+              ) : (
+                <>
+                  <View style={styles.card}>
+                    <View style={styles.sectionHeader}>
+                      <Text style={styles.cardTitle}>Members ({memberCount})</Text>
+                      <TouchableOpacity onPress={() => onMembersPress(communityId)}>
+                        <Text style={styles.sectionLink}>View directory</Text>
+                      </TouchableOpacity>
+                    </View>
+                    {members.slice(0, 8).map((entry: any) => {
+                      const m = entry.user || entry;
+                      return (
+                        <View key={entry.id || m.id} style={styles.memberRow}>
+                          <Avatar url={m.avatarUrl} name={m.name} size={42} />
+                          <View style={styles.memberInfo}>
+                            <Text style={styles.memberName} numberOfLines={1}>
+                              {m.name}
+                            </Text>
+                            <Text style={styles.memberMeta} numberOfLines={1}>
+                              {m.city || 'Community Member'}
+                            </Text>
+                          </View>
+                          {entry.role && entry.role !== 'MEMBER' ? (
+                            <View style={styles.rolePill}>
+                              <Text style={styles.rolePillText}>{entry.role}</Text>
+                            </View>
+                          ) : null}
+                        </View>
+                      );
+                    })}
+                  </View>
+                </>
               )}
             </View>
-            {media.length === 0 ? (
-              <EmptyState title="No photos yet" message="Community photos will appear here." />
-            ) : (
-              <View style={styles.gallery}>
-                {canManage && (
-                  <TouchableOpacity onPress={addGalleryImage} disabled={uploading} style={styles.addPhotoTile}>
-                    <Ionicons name="camera" size={24} color={colors.primary} />
-                    <Text style={styles.addPhotoText}>Add</Text>
-                  </TouchableOpacity>
-                )}
-                {media.map((m: any) => (
-                  <TouchableOpacity key={m.id} onLongPress={() => isOwner && removeMedia(m.id)} activeOpacity={0.9}>
-                    <Image source={{ uri: m.url }} style={styles.galleryThumb} />
-                  </TouchableOpacity>
-                ))}
-              </View>
-            )}
-          </View>
+          ) : null}
 
-          <View style={styles.bottom} />
+          {/* TAB 4: GALLERY */}
+          {activeTab === 'Gallery' ? (
+            <View style={styles.tabPanel}>
+              {isMember ? (
+                <TouchableOpacity
+                  style={styles.uploadBtn}
+                  activeOpacity={0.85}
+                  onPress={addPhoto}
+                  disabled={uploading}
+                >
+                  {uploading ? (
+                    <ActivityIndicator size="small" color={colors.primary} />
+                  ) : (
+                    <Ionicons name="camera-outline" size={18} color={colors.primary} />
+                  )}
+                  <Text style={styles.uploadBtnText}>
+                    {uploading ? 'Uploading photo...' : 'Add a community photo'}
+                  </Text>
+                </TouchableOpacity>
+              ) : null}
+
+              {media.length === 0 ? (
+                <EmptyState
+                  title="No photos yet"
+                  message="Share moments from meetups, matches, and community events."
+                />
+              ) : (
+                <View style={styles.galleryGrid}>
+                  {media.map((item: any) => (
+                    <View key={item.id} style={styles.galleryTile}>
+                      <Image source={{ uri: item.url }} style={styles.galleryImg} resizeMode="cover" />
+                      {item.caption ? (
+                        <Text style={styles.galleryCaption} numberOfLines={1}>
+                          {item.caption}
+                        </Text>
+                      ) : null}
+                    </View>
+                  ))}
+                </View>
+              )}
+            </View>
+          ) : null}
         </View>
       </ScrollView>
+
+      {/* Sticky Bottom CTA Bar */}
+      <View style={[styles.footer, { paddingBottom: Math.max(insets.bottom, 14) }]}>
+        {isOwnerOrOrganizer ? (
+          <View style={styles.footerRow}>
+            <View style={styles.joinedPill}>
+              <Ionicons name="checkmark-circle" size={18} color={colors.success} />
+              <Text style={styles.joinedPillText}>Host</Text>
+            </View>
+            <View style={{ flex: 1 }}>
+              <Button
+                title="+ Create Event"
+                onPress={() => onCreateEvent(communityId)}
+              />
+            </View>
+          </View>
+        ) : isMember ? (
+          <View style={styles.footerRow}>
+            <View style={styles.joinedPill}>
+              <Ionicons name="checkmark-circle" size={18} color={colors.success} />
+              <Text style={styles.joinedPillText}>Joined</Text>
+            </View>
+            <View style={{ flex: 1 }}>
+              <Button
+                title="Leave Community"
+                variant="outline"
+                onPress={leave}
+                loading={actionLoading}
+              />
+            </View>
+          </View>
+        ) : isPending ? (
+          <Button title="Join Request Pending" disabled onPress={() => {}} />
+        ) : (
+          <Button
+            title={community.joinType === 'APPROVAL' ? 'Request to Join' : 'Join Community'}
+            onPress={join}
+            loading={actionLoading}
+          />
+        )}
+      </View>
     </View>
   );
 }
@@ -507,366 +631,526 @@ export function CommunityDetailScreen({
 const styles = StyleSheet.create({
   container: {
     flex: 1,
+    minHeight: 0,
+    overflow: 'hidden',
     backgroundColor: colors.background,
   },
   scroll: {
     flex: 1,
+    minHeight: 0,
   },
-  header: {
-    height: 240,
+  scrollContent: {
+    flexGrow: 1,
+    paddingBottom: 28,
+  },
+  heroWrap: {
+    height: 230,
     position: 'relative',
-    backgroundColor: colors.primary,
+    backgroundColor: '#0F172A',
   },
-  cover: {
-    position: 'absolute', top: 0, left: 0, right: 0, bottom: 0,
+  heroImage: {
     width: '100%',
     height: '100%',
   },
-  coverOverlay: {
-    position: 'absolute', top: 0, left: 0, right: 0, bottom: 0,
-    backgroundColor: 'rgba(0,0,0,0.25)',
+  heroFallback: {
+    backgroundColor: '#1E293B',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  heroFallbackInitial: {
+    fontSize: 64,
+    fontWeight: '800',
+    color: 'rgba(255,255,255,0.22)',
+  },
+  heroScrim: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    backgroundColor: 'rgba(15, 23, 42, 0.32)',
   },
   topBar: {
     position: 'absolute',
-    top: 44,
     left: spacing.page,
     right: spacing.page,
     flexDirection: 'row',
+    alignItems: 'center',
     justifyContent: 'space-between',
-    alignItems: 'center',
-    zIndex: 10,
   },
-  topActions: {
+  topBarRight: {
     flexDirection: 'row',
+    gap: 10,
   },
-  iconBtn: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    backgroundColor: 'rgba(255,255,255,0.25)',
+  circleBtn: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: 'rgba(15, 23, 42, 0.45)',
     alignItems: 'center',
     justifyContent: 'center',
   },
-  editCoverBtn: {
-    position: 'absolute',
-    top: 190,
-    right: spacing.page,
-    width: 32,
-    height: 32,
-    borderRadius: 16,
-    backgroundColor: 'rgba(0,0,0,0.4)',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  logoWrap: {
-    marginTop: -44,
-    width: 92,
-    height: 92,
-    borderRadius: 46,
-    borderWidth: 4,
-    borderColor: colors.card,
-    backgroundColor: colors.primary,
-    position: 'relative',
-  },
-  logo: {
-    width: '100%',
-    height: '100%',
-    borderRadius: 46,
-  },
-  editLogoBadge: {
-    position: 'absolute',
-    bottom: 0,
-    right: 0,
-    width: 26,
-    height: 26,
-    borderRadius: 13,
-    backgroundColor: colors.primary,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderWidth: 2,
-    borderColor: colors.card,
-  },
-  card: {
-    backgroundColor: colors.card,
-    borderTopLeftRadius: borderRadius.xxl,
-    borderTopRightRadius: borderRadius.xxl,
-    marginTop: -40,
+  sheet: {
+    marginTop: -28,
+    borderTopLeftRadius: 28,
+    borderTopRightRadius: 28,
+    backgroundColor: colors.background,
     paddingHorizontal: spacing.page,
-    paddingTop: 0,
-    paddingBottom: 0,
-    zIndex: 5,
-    ...shadows.medium,
+    paddingTop: 20,
   },
-  brandRow: {
+  identityRow: {
     flexDirection: 'row',
-    alignItems: 'flex-start',
-    justifyContent: 'space-between',
-    paddingBottom: spacing.md,
+    alignItems: 'center',
+    gap: 14,
   },
-  titleBlock: {
+  logoFrame: {
+    width: 70,
+    height: 70,
+    borderRadius: 20,
+    backgroundColor: '#FFFFFF',
+    padding: 3,
+    alignItems: 'center',
+    justifyContent: 'center',
+    ...shadows.card,
+  },
+  logoImg: {
+    width: 64,
+    height: 64,
+    borderRadius: 17,
+  },
+  identityText: {
     flex: 1,
-    minWidth: 0,
-    marginHorizontal: spacing.sm,
-    paddingTop: 0,
   },
-  name: {
+  titleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  communityName: {
     ...typography.h2,
     color: colors.text,
-  },
-  ownerBadge: {
-    alignSelf: 'flex-start',
-    marginTop: 4,
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: borderRadius.full,
-    backgroundColor: colors.primaryLight,
-  },
-  ownerBadgeText: {
-    ...typography.caption,
-    color: colors.primary,
-    fontWeight: '700',
+    fontSize: 22,
+    lineHeight: 28,
   },
   locationRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    marginTop: 4,
-  },
-  location: {
-    ...typography.caption,
-    color: colors.textLight,
-    marginLeft: spacing.xs,
-  },
-  ctaBtn: {
-    width: 104,
-    minWidth: 104,
-    alignSelf: 'flex-start',
-    paddingHorizontal: 6,
-    paddingVertical: 10,
-    borderRadius: borderRadius.lg,
-  },
-  ownerEventButton: {
-    width: 104,
-    minHeight: 48,
-    borderRadius: borderRadius.lg,
-    backgroundColor: colors.primary,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
     gap: 4,
+    marginTop: 4,
+    flexWrap: 'wrap',
   },
-  ownerEventText: { color: '#fff', fontSize: 14, fontWeight: '700' },
-  memberRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginTop: spacing.md,
-  },
-  avatars: {
-    flexDirection: 'row',
-  },
-  miniAvatarWrap: {
-    borderRadius: 14,
-    borderWidth: 2,
-    borderColor: colors.card,
-  },
-  miniAvatar: {
-    width: 28,
-    height: 28,
-    borderRadius: 14,
-    borderWidth: 0,
-  },
-  memberCount: {
+  locationText: {
     ...typography.caption,
     color: colors.textLight,
-    marginLeft: spacing.sm,
+    fontSize: 13,
   },
-  tabBar: {
+  dot: {
+    width: 3,
+    height: 3,
+    borderRadius: 1.5,
+    backgroundColor: colors.textLight,
+    marginHorizontal: 4,
+  },
+  statsStrip: {
     flexDirection: 'row',
-    marginTop: spacing.md,
-    borderBottomWidth: 1,
-    borderBottomColor: colors.border,
+    alignItems: 'center',
+    backgroundColor: colors.surface,
+    borderRadius: 18,
+    paddingVertical: 14,
+    marginTop: 18,
+    borderWidth: 1,
+    borderColor: colors.border,
   },
-  tab: {
+  statTile: {
     flex: 1,
     alignItems: 'center',
-    paddingBottom: spacing.md,
-    position: 'relative',
+  },
+  statValue: {
+    fontSize: 17,
+    fontWeight: '700',
+    color: colors.text,
+  },
+  statLabel: {
+    fontSize: 12,
+    color: colors.textLight,
+    marginTop: 2,
+  },
+  statDivider: {
+    width: 1,
+    height: 28,
+    backgroundColor: colors.border,
+  },
+  tagsScroll: {
+    gap: 8,
+    paddingTop: 14,
+    paddingBottom: 2,
+  },
+  tabTrack: {
+    flexDirection: 'row',
+    backgroundColor: '#E9EEF4',
+    borderRadius: 999,
+    padding: 4,
+    marginTop: 18,
+  },
+  tabPill: {
+    flex: 1,
+    paddingVertical: 9,
+    borderRadius: 999,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  tabPillActive: {
+    backgroundColor: '#FFFFFF',
+    shadowColor: '#0F172A',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.08,
+    shadowRadius: 6,
+    elevation: 2,
   },
   tabText: {
-    ...typography.caption,
-    color: colors.textLight,
+    fontSize: 12,
     fontWeight: '600',
+    color: '#475569',
   },
   tabTextActive: {
     color: colors.primary,
+  },
+  tabPanel: {
+    marginTop: 16,
+    gap: 14,
+  },
+  card: {
+    backgroundColor: colors.surface,
+    borderRadius: 18,
+    padding: 16,
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  cardTitle: {
+    ...typography.h4,
+    color: colors.text,
+    marginBottom: 8,
+  },
+  bodyText: {
+    ...typography.body,
+    color: '#334155',
+    lineHeight: 22,
+  },
+  hostRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+  },
+  hostInfo: {
+    flex: 1,
+  },
+  hostName: {
+    fontSize: 15,
     fontWeight: '700',
+    color: colors.text,
   },
-  tabLine: {
-    position: 'absolute',
-    bottom: -1,
-    width: '70%',
-    height: 3,
-    backgroundColor: colors.primary,
-    borderTopLeftRadius: 2,
-    borderTopRightRadius: 2,
+  hostMeta: {
+    fontSize: 12,
+    color: colors.textLight,
+    marginTop: 2,
   },
-  sections: {
-    padding: spacing.page,
-    paddingTop: spacing.lg,
+  hostBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: colors.primaryLight,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 999,
+  },
+  hostBadgeText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: colors.primary,
+  },
+  sectionBlock: {
+    gap: 10,
   },
   sectionHeader: {
     flexDirection: 'row',
-    justifyContent: 'space-between',
     alignItems: 'center',
-    marginBottom: spacing.sm,
+    justifyContent: 'space-between',
+    marginBottom: 4,
   },
   sectionTitle: {
-    ...typography.h3,
+    ...typography.h4,
     color: colors.text,
-    marginBottom: spacing.sm,
   },
-  seeAll: {
-    ...typography.caption,
+  sectionLink: {
+    fontSize: 13,
+    fontWeight: '600',
     color: colors.primary,
-    fontWeight: '700',
   },
-  description: {
-    ...typography.body,
-    color: colors.textLight,
-    lineHeight: 24,
-    marginBottom: spacing.md,
-  },
-  tags: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    marginBottom: spacing.md,
-  },
-  metaList: {
-    marginBottom: spacing.lg,
-  },
-  metaItem: {
+  eventCard: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingVertical: spacing.sm,
-  },
-  metaText: {
-    ...typography.body,
-    color: colors.text,
-    marginLeft: spacing.md,
-  },
-  eventRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: colors.card,
-    borderRadius: borderRadius.lg,
-    padding: spacing.md,
-    marginBottom: spacing.md,
+    backgroundColor: colors.surface,
+    borderRadius: 16,
+    padding: 12,
+    gap: 12,
     borderWidth: 1,
     borderColor: colors.border,
-    ...shadows.small,
   },
-  pastEventRow: { opacity: 0.52 },
-  eventThumb: {
-    width: 80,
-    height: 80,
-    borderRadius: borderRadius.md,
-    backgroundColor: colors.background,
-  },
-  eventThumbFallback: {
+  eventDateBox: {
+    width: 52,
+    height: 56,
+    borderRadius: 14,
+    backgroundColor: colors.primaryLight,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  eventEmoji: {
-    fontSize: 32,
+  eventDateMonth: {
+    fontSize: 10,
+    fontWeight: '700',
+    color: colors.primary,
+    letterSpacing: 0.5,
+  },
+  eventDateDay: {
+    fontSize: 20,
+    fontWeight: '800',
+    color: colors.primary,
+    marginTop: 1,
   },
   eventBody: {
     flex: 1,
-    marginHorizontal: spacing.md,
+  },
+  eventTopRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
   },
   eventTitle: {
-    ...typography.h4,
+    flex: 1,
+    fontSize: 15,
+    fontWeight: '700',
     color: colors.text,
-    marginBottom: 4,
   },
-  eventMeta: {
+  tournamentPill: {
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 999,
+    backgroundColor: '#FEF3C7',
+  },
+  tournamentPillText: {
+    fontSize: 11,
+  },
+  eventMetaRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    marginBottom: 2,
+    gap: 4,
+    marginTop: 4,
   },
   eventMetaText: {
-    ...typography.caption,
+    flex: 1,
+    fontSize: 12,
     color: colors.textLight,
-    marginLeft: 4,
   },
-  eventGoing: {
-    marginTop: spacing.xs,
-  },
-  eventGoingText: {
-    ...typography.caption,
-    color: colors.primary,
-    fontWeight: '700',
-  },
-  memberItem: {
+  eventFooterRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
-    backgroundColor: colors.card,
-    borderRadius: borderRadius.lg,
-    padding: spacing.md,
-    marginBottom: spacing.md,
+    gap: 10,
+    marginTop: 6,
+  },
+  priceBadge: {
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: 999,
+    backgroundColor: '#F1F5F9',
+  },
+  priceBadgeText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: colors.text,
+  },
+  availabilityText: {
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  availabilityOpen: {
+    color: colors.success,
+  },
+  availabilityFast: {
+    color: '#B45309',
+  },
+  availabilitySoldOut: {
+    color: colors.error,
+  },
+  guidelinesCard: {
+    backgroundColor: '#F8FAFC',
+    borderRadius: 18,
+    padding: 16,
     borderWidth: 1,
     borderColor: colors.border,
   },
-  memberItemInfo: {
+  guidelinesHeader: {
     flexDirection: 'row',
     alignItems: 'center',
+    gap: 8,
+    marginBottom: 8,
   },
-  memberItemText: {
-    marginLeft: spacing.md,
-  },
-  memberItemName: {
-    ...typography.body,
+  guidelinesTitle: {
+    ...typography.h4,
     color: colors.text,
-    fontWeight: '700',
   },
-  memberItemRole: {
-    ...typography.caption,
-    color: colors.textLight,
-  },
-  removeText: {
-    ...typography.caption,
-    color: colors.error,
-    fontWeight: '700',
-  },
-  gallery: {
+  createEventBanner: {
     flexDirection: 'row',
-    flexWrap: 'wrap',
+    alignItems: 'center',
+    gap: 12,
+    backgroundColor: colors.primaryLight,
+    borderRadius: 16,
+    padding: 14,
   },
-  addPhotoTile: {
-    width: '31%',
-    aspectRatio: 1,
-    borderRadius: borderRadius.md,
-    backgroundColor: colors.background,
-    borderWidth: 1.5,
-    borderColor: colors.border,
-    borderStyle: 'dashed',
+  createEventIcon: {
+    width: 36,
+    height: 36,
+    borderRadius: 12,
+    backgroundColor: colors.primary,
     alignItems: 'center',
     justifyContent: 'center',
-    marginRight: '2%',
-    marginBottom: '2%',
   },
-  addPhotoText: {
-    ...typography.small,
+  createEventTitle: {
+    fontSize: 14,
+    fontWeight: '700',
     color: colors.primary,
-    marginTop: spacing.xs,
   },
-  galleryThumb: {
-    width: '31%',
-    aspectRatio: 1,
-    borderRadius: borderRadius.md,
-    marginRight: '2%',
-    marginBottom: '2%',
+  createEventSub: {
+    fontSize: 12,
+    color: '#475569',
+    marginTop: 1,
   },
-  bottom: {
-    height: 40,
+  outlineLinkBtn: {
+    alignItems: 'center',
+    paddingVertical: 12,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.surface,
+  },
+  outlineLinkText: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: colors.primary,
+  },
+  guestCard: {
+    alignItems: 'center',
+    backgroundColor: colors.surface,
+    borderRadius: 18,
+    padding: 24,
+    borderWidth: 1,
+    borderColor: colors.border,
+    gap: 8,
+  },
+  guestTitle: {
+    ...typography.h4,
+    color: colors.text,
+    marginTop: 4,
+  },
+  guestSub: {
+    fontSize: 13,
+    color: colors.textLight,
+    textAlign: 'center',
+    marginBottom: 8,
+  },
+  memberRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    paddingVertical: 10,
+    borderBottomWidth: 1,
+    borderBottomColor: '#F1F5F9',
+  },
+  memberInfo: {
+    flex: 1,
+  },
+  memberName: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: colors.text,
+  },
+  memberMeta: {
+    fontSize: 12,
+    color: colors.textLight,
+    marginTop: 2,
+  },
+  rolePill: {
+    paddingHorizontal: 9,
+    paddingVertical: 3,
+    borderRadius: 999,
+    backgroundColor: colors.primaryLight,
+  },
+  rolePillText: {
+    fontSize: 10,
+    fontWeight: '700',
+    color: colors.primary,
+  },
+  uploadBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    paddingVertical: 13,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderStyle: 'dashed',
+    borderColor: colors.primary,
+    backgroundColor: colors.primaryLight,
+  },
+  uploadBtnText: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: colors.primary,
+  },
+  galleryGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 10,
+  },
+  galleryTile: {
+    width: '48%',
+    backgroundColor: colors.surface,
+    borderRadius: 14,
+    overflow: 'hidden',
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  galleryImg: {
+    width: '100%',
+    height: 140,
+  },
+  galleryCaption: {
+    fontSize: 12,
+    color: colors.textLight,
+    padding: 8,
+  },
+  footer: {
+    backgroundColor: colors.surface,
+    borderTopWidth: 1,
+    borderTopColor: colors.border,
+    paddingHorizontal: spacing.page,
+    paddingTop: 12,
+  },
+  footerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+  },
+  joinedPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    borderRadius: 14,
+    backgroundColor: '#ECFDF5',
+  },
+  joinedPillText: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: colors.success,
   },
 });

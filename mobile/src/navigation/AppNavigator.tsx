@@ -25,7 +25,7 @@ import { AllCommunitiesScreen } from '../screens/AllCommunitiesScreen';
 import { MemberListScreen } from '../screens/MemberListScreen';
 import { WishlistScreen } from '../screens/WishlistScreen';
 import { Loading } from '../components/Loading';
-import { Alert } from 'react-native';
+import { Alert, View, Text, TouchableOpacity, StyleSheet } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { colors, shadows, borderRadius, spacing } from '../theme';
 import { Ionicons } from '@expo/vector-icons';
@@ -97,45 +97,121 @@ function ProfileWrapper(props: any) {
   );
 }
 
-function MainTabs() {
+function FloatingPillTabBar({ state, descriptors, navigation }: any) {
   const insets = useSafeAreaInsets();
+
+  return (
+    <View style={[tabStyles.outer, { paddingBottom: Math.max(insets.bottom, 10) }]}>
+      <View style={tabStyles.pill}>
+        {state.routes.map((route: any, index: number) => {
+          const { options } = descriptors[route.key];
+          const label =
+            options.tabBarLabel !== undefined
+              ? options.tabBarLabel
+              : options.title !== undefined
+                ? options.title
+                : route.name;
+          const focused = state.index === index;
+
+          const onPress = () => {
+            const event = navigation.emit({
+              type: 'tabPress',
+              target: route.key,
+              canPreventDefault: true,
+            });
+            if (!focused && !event.defaultPrevented) {
+              navigation.navigate(route.name);
+            }
+          };
+
+          let iconName: any = 'home';
+          if (route.name === 'Home') iconName = focused ? 'home' : 'home-outline';
+          if (route.name === 'Explore') iconName = focused ? 'compass' : 'compass-outline';
+          if (route.name === 'Events') iconName = focused ? 'calendar' : 'calendar-outline';
+          if (route.name === 'Profile') iconName = focused ? 'person' : 'person-outline';
+
+          return (
+            <TouchableOpacity
+              key={route.key}
+              accessibilityRole="button"
+              accessibilityState={focused ? { selected: true } : {}}
+              onPress={onPress}
+              activeOpacity={0.85}
+              style={[tabStyles.item, focused && tabStyles.itemActive]}
+            >
+              <Ionicons
+                name={iconName}
+                size={22}
+                color={focused ? colors.primary : '#1E293B'}
+              />
+              <Text
+                style={[tabStyles.label, focused && tabStyles.labelActive]}
+                numberOfLines={1}
+              >
+                {label}
+              </Text>
+            </TouchableOpacity>
+          );
+        })}
+      </View>
+    </View>
+  );
+}
+
+const tabStyles = StyleSheet.create({
+  outer: {
+    backgroundColor: colors.background,
+    paddingHorizontal: 16,
+    paddingTop: 6,
+  },
+  pill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#FFFFFF',
+    borderRadius: 999,
+    padding: 5,
+    borderWidth: 1,
+    borderColor: 'rgba(15, 23, 42, 0.08)',
+    shadowColor: '#0F172A',
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.1,
+    shadowRadius: 16,
+    elevation: 10,
+  },
+  item: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 8,
+    paddingHorizontal: 6,
+    borderRadius: 999,
+  },
+  itemActive: {
+    backgroundColor: '#EAEFF5',
+  },
+  label: {
+    fontSize: 11,
+    fontWeight: '500',
+    color: '#334155',
+    marginTop: 2,
+  },
+  labelActive: {
+    color: colors.primary,
+    fontWeight: '600',
+  },
+});
+
+function MainTabs() {
   const { user } = useAuth();
 
   return (
     <Tab.Navigator
       initialRouteName={user ? 'Home' : 'Explore'}
-      screenOptions={({ route }) => ({
-        tabBarIcon: ({ color, focused, size }) => {
-          let icon: any = 'home';
-          if (route.name === 'Home') icon = focused ? 'home' : 'home-outline';
-          if (route.name === 'Explore') icon = focused ? 'compass' : 'compass-outline';
-          if (route.name === 'Events') icon = focused ? 'calendar' : 'calendar-outline';
-          if (route.name === 'Profile') icon = focused ? 'person' : 'person-outline';
-          return <Ionicons name={icon} size={24} color={color} />;
-        },
-        tabBarActiveTintColor: colors.primary,
-        tabBarInactiveTintColor: colors.textLight,
-        // Flat, static bottom nav (not floating) so it never overlaps the
-        // Android/iOS system navigation bar — height grows with the safe area.
-        tabBarStyle: {
-          position: 'relative',
-          backgroundColor: colors.surface,
-          borderTopWidth: 1,
-          borderTopColor: colors.border,
-          height: 56 + insets.bottom,
-          paddingBottom: insets.bottom,
-          paddingTop: 8,
-          elevation: 0,
-          shadowOpacity: 0,
-        },
-        tabBarLabelStyle: {
-          fontSize: 10,
-          fontWeight: '500',
-          marginTop: 2,
-        },
+      tabBar={(props) => <FloatingPillTabBar {...props} />}
+      screenOptions={{
         headerShown: false,
         sceneStyle: { flex: 1, minHeight: 0 },
-      })}
+      }}
     >
       {user ? <Tab.Screen name="Home" component={HomeWrapper} /> : null}
       <Tab.Screen name="Explore" component={ExploreWrapper} />
@@ -185,7 +261,9 @@ function LocationWrapper(props: any) {
 
 function MemberListWrapper(props: any) {
   const { type, id } = props.route.params;
+  const { user } = useAuth();
   const [members, setMembers] = useState<any[]>([]);
+  const [isHost, setIsHost] = useState(false);
   const [loading, setLoading] = useState(true);
 
   async function load() {
@@ -194,9 +272,11 @@ function MemberListWrapper(props: any) {
       if (type === 'community') {
         const { data } = await communitiesApi.members(id);
         setMembers(data.members);
+        setIsHost(false);
       } else {
         const { data } = await eventsApi.get(id);
         setMembers(data.event.registrations || []);
+        setIsHost(Boolean(data.event.isHost));
       }
     } finally {
       setLoading(false);
@@ -206,6 +286,15 @@ function MemberListWrapper(props: any) {
   useEffect(() => { load(); }, [type, id]);
 
   if (loading) return <Loading message="Loading members..." />;
+
+  const toggleCoHost = async (userId: string, nextIsCoHost: boolean) => {
+    try {
+      await eventsApi.setCoHost(id, userId, nextIsCoHost);
+      await load();
+    } catch (err: any) {
+      Alert.alert('Error', err.response?.data?.error || 'Could not update co-host');
+    }
+  };
 
   const removeRegistration = (userId: string) => {
     Alert.alert('Remove attendee', 'Remove this person from the event?', [
@@ -230,8 +319,11 @@ function MemberListWrapper(props: any) {
       title={type === 'community' ? 'Community Members' : 'Event Members'}
       members={members}
       onBack={props.navigation.goBack}
-      canRemove={type === 'event'}
-      onRemove={type === 'event' ? removeRegistration : undefined}
+      canRemove={type === 'event' && isHost}
+      onRemove={type === 'event' && isHost ? removeRegistration : undefined}
+      canToggleCoHost={type === 'event' && isHost}
+      currentUserId={user?.id}
+      onToggleCoHost={type === 'event' && isHost ? toggleCoHost : undefined}
     />
   );
 }
