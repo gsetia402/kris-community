@@ -15,12 +15,12 @@ export function verifyToken(token: string) {
   return jwt.verify(token, JWT_SECRET) as { userId: string; email: string };
 }
 
-export function createOAuthStateToken(payload: { redirect: string }) {
+export function createOAuthStateToken(payload: { redirect: string; sessionId?: string }) {
   return jwt.sign(payload, JWT_SECRET, { expiresIn: '10m' });
 }
 
 export function verifyOAuthStateToken(token: string) {
-  return jwt.verify(token, JWT_SECRET) as { redirect: string };
+  return jwt.verify(token, JWT_SECRET) as { redirect: string; sessionId?: string };
 }
 
 export function authenticate(req: AuthRequest, res: Response, next: NextFunction) {

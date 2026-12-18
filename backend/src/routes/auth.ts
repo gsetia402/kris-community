@@ -8,6 +8,17 @@ import { omitPassword, slugify } from '../lib/api';
 
 const router = Router();
 
+const oauthSessionStore = new Map<string, { token?: string; error?: string; expiresAt: number }>();
+
+function storeOAuthSessionResult(sessionId: string | undefined, result: { token?: string; error?: string }) {
+  if (!sessionId) return;
+  const now = Date.now();
+  for (const [key, val] of oauthSessionStore.entries()) {
+    if (val.expiresAt < now) oauthSessionStore.delete(key);
+  }
+  oauthSessionStore.set(sessionId, { ...result, expiresAt: now + 5 * 60 * 1000 });
+}
+
 function getGoogleCallbackUrl(req: Request) {
   if (process.env.API_PUBLIC_URL) {
     return `${process.env.API_PUBLIC_URL.replace(/\/$/, '')}/auth/google/callback`;
@@ -20,6 +31,7 @@ function getGoogleCallbackUrl(req: Request) {
 function isAllowedRedirect(url: string) {
   return (
     url.startsWith('exp://') ||
+    url.startsWith('exps://') ||
     url.startsWith('kris://') ||
     url.startsWith('http://localhost') ||
     url.startsWith('http://127.0.0.1') ||
@@ -41,14 +53,33 @@ function escapeHtml(str: string) {
     .replace(/'/g, '&#39;');
 }
 
-function sendOAuthRedirect(res: any, targetUrl: string) {
+function toAndroidExpoIntentUrl(targetUrl: string): string | null {
+  const match = targetUrl.match(/^(exps?):\/\/(.*)$/i);
+  if (!match) return null;
+  const scheme = match[1].toLowerCase();
+  const rest = match[2];
+  return `intent://${rest}#Intent;scheme=${scheme};package=host.exp.exponent;end`;
+}
+
+function sendOAuthRedirect(req: Request, res: any, targetUrl: string) {
   if (targetUrl.startsWith('http://') || targetUrl.startsWith('https://')) {
     res.redirect(targetUrl);
     return;
   }
 
-  const safeHref = escapeHtml(targetUrl);
-  const jsUrl = JSON.stringify(targetUrl);
+  const ua = (req.get('user-agent') || '').toLowerCase();
+  const isAndroid = ua.includes('android');
+  const androidIntent = isAndroid ? toAndroidExpoIntentUrl(targetUrl) : null;
+
+  if (!isAndroid) {
+    res.redirect(targetUrl);
+    return;
+  }
+
+  const primaryUrl = androidIntent || targetUrl;
+  const safeHref = escapeHtml(primaryUrl);
+  const safeFallbackHref = escapeHtml(targetUrl);
+  const jsUrl = JSON.stringify(primaryUrl);
   res.setHeader('Content-Security-Policy', "default-src 'self' 'unsafe-inline';");
   res.setHeader('Content-Type', 'text/html; charset=utf-8');
   res.send(`<!doctype html>
@@ -56,7 +87,6 @@ function sendOAuthRedirect(res: any, targetUrl: string) {
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta http-equiv="refresh" content="0;url=${safeHref}" />
     <title>Returning to KRIS...</title>
     <style>
       body { font-family: -apple-system, BlinkMacSystemFont, sans-serif; display: flex; align-items: center; justify-content: center; min-height: 100vh; margin: 0; background: #f8fafc; color: #0f172a; }
@@ -64,6 +94,7 @@ function sendOAuthRedirect(res: any, targetUrl: string) {
       h2 { margin: 0 0 8px; font-size: 20px; }
       p { margin: 0 0 20px; font-size: 14px; color: #475569; }
       a.btn { display: inline-block; background: #2563eb; color: #fff; text-decoration: none; font-weight: 600; padding: 14px 22px; border-radius: 12px; font-size: 15px; }
+      .sub { margin-top: 14px; font-size: 12px; color: #64748b; }
     </style>
   </head>
   <body>
@@ -71,6 +102,7 @@ function sendOAuthRedirect(res: any, targetUrl: string) {
       <h2>Signed in!</h2>
       <p>Returning to the KRIS app...</p>
       <a class="btn" href="${safeHref}">Open KRIS App</a>
+      <div class="sub"><a href="${safeFallbackHref}" style="color:#64748b;">Or tap here / close tab to return</a></div>
     </div>
     <script>
       window.location.replace(${jsUrl});
@@ -147,13 +179,48 @@ router.post(
 );
 
 router.get(
+  '/google/session/:sessionId',
+  asyncHandler(async (req, res) => {
+    const rawId = req.params.sessionId;
+    const sessionId = Array.isArray(rawId) ? rawId[0] : rawId;
+    if (!sessionId || sessionId.length < 12) {
+      res.status(400).json({ error: 'Invalid sessionId' });
+      return;
+    }
+
+    const entry = oauthSessionStore.get(sessionId);
+    if (!entry) {
+      res.json({ status: 'pending' });
+      return;
+    }
+
+    oauthSessionStore.delete(sessionId);
+    if (entry.expiresAt < Date.now()) {
+      res.json({ status: 'expired' });
+      return;
+    }
+
+    if (entry.error) {
+      res.json({ status: 'error', error: entry.error });
+      return;
+    }
+
+    res.json({ status: 'complete', token: entry.token });
+  })
+);
+
+router.get(
   '/google/start',
   asyncHandler(async (req, res) => {
     const clientId = process.env.GOOGLE_CLIENT_ID;
     const clientSecret = process.env.GOOGLE_CLIENT_SECRET;
     const redirect = typeof req.query.redirect === 'string' ? req.query.redirect : '';
+    const sessionId = typeof req.query.sessionId === 'string' && req.query.sessionId.length >= 12
+      ? req.query.sessionId
+      : undefined;
 
     if (!clientId || !clientSecret) {
+      storeOAuthSessionResult(sessionId, { error: 'Google Sign-In is not configured on the server yet' });
       if (redirect && isAllowedRedirect(redirect)) {
         res.redirect(appendQuery(redirect, 'google_error', 'Google Sign-In is not configured on the server yet'));
         return;
@@ -167,7 +234,7 @@ router.get(
       return;
     }
 
-    const state = createOAuthStateToken({ redirect });
+    const state = createOAuthStateToken({ redirect, sessionId });
     const params = new URLSearchParams({
       client_id: clientId,
       redirect_uri: getGoogleCallbackUrl(req),
@@ -189,9 +256,11 @@ router.get(
     const oauthError = typeof req.query.error === 'string' ? req.query.error : '';
 
     let redirect = '';
+    let sessionId: string | undefined;
     try {
       const decoded = verifyOAuthStateToken(stateParam);
       redirect = decoded.redirect;
+      sessionId = decoded.sessionId;
     } catch {
       res.status(400).send('Invalid or expired OAuth state. Please try signing in again.');
       return;
@@ -203,14 +272,17 @@ router.get(
     }
 
     if (oauthError || !code) {
-      sendOAuthRedirect(res, appendQuery(redirect, 'google_error', oauthError || 'Sign-in cancelled'));
+      const errMsg = oauthError || 'Sign-in cancelled';
+      storeOAuthSessionResult(sessionId, { error: errMsg });
+      sendOAuthRedirect(req, res, appendQuery(redirect, 'google_error', errMsg));
       return;
     }
 
     const clientId = process.env.GOOGLE_CLIENT_ID;
     const clientSecret = process.env.GOOGLE_CLIENT_SECRET;
     if (!clientId || !clientSecret) {
-      sendOAuthRedirect(res, appendQuery(redirect, 'google_error', 'Google Sign-In is not configured'));
+      storeOAuthSessionResult(sessionId, { error: 'Google Sign-In is not configured' });
+      sendOAuthRedirect(req, res, appendQuery(redirect, 'google_error', 'Google Sign-In is not configured'));
       return;
     }
 
@@ -227,13 +299,15 @@ router.get(
     });
 
     if (!tokenRes.ok) {
-      sendOAuthRedirect(res, appendQuery(redirect, 'google_error', 'Failed to exchange Google auth code'));
+      storeOAuthSessionResult(sessionId, { error: 'Failed to exchange Google auth code' });
+      sendOAuthRedirect(req, res, appendQuery(redirect, 'google_error', 'Failed to exchange Google auth code'));
       return;
     }
 
     const tokenJson = (await tokenRes.json()) as { access_token?: string };
     if (!tokenJson.access_token) {
-      sendOAuthRedirect(res, appendQuery(redirect, 'google_error', 'Missing Google access token'));
+      storeOAuthSessionResult(sessionId, { error: 'Missing Google access token' });
+      sendOAuthRedirect(req, res, appendQuery(redirect, 'google_error', 'Missing Google access token'));
       return;
     }
 
@@ -242,7 +316,8 @@ router.get(
     });
 
     if (!profileRes.ok) {
-      sendOAuthRedirect(res, appendQuery(redirect, 'google_error', 'Failed to load Google profile'));
+      storeOAuthSessionResult(sessionId, { error: 'Failed to load Google profile' });
+      sendOAuthRedirect(req, res, appendQuery(redirect, 'google_error', 'Failed to load Google profile'));
       return;
     }
 
@@ -254,7 +329,8 @@ router.get(
 
     const email = profile.email?.trim().toLowerCase();
     if (!email) {
-      sendOAuthRedirect(res, appendQuery(redirect, 'google_error', 'Google account has no email address'));
+      storeOAuthSessionResult(sessionId, { error: 'Google account has no email address' });
+      sendOAuthRedirect(req, res, appendQuery(redirect, 'google_error', 'Google account has no email address'));
       return;
     }
 
@@ -275,7 +351,8 @@ router.get(
     }
 
     const token = createToken({ userId: user.id, email: user.email });
-    sendOAuthRedirect(res, appendQuery(redirect, 'token', token));
+    storeOAuthSessionResult(sessionId, { token });
+    sendOAuthRedirect(req, res, appendQuery(redirect, 'token', token));
   })
 );
 

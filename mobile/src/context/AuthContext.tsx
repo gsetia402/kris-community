@@ -130,27 +130,84 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       return false;
     }
 
+    const sessionId = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}-${Math.random().toString(36).slice(2)}`;
     const redirectUrl = Linking.createURL('auth-callback');
-    const startUrl = `${base}/auth/google/start?redirect=${encodeURIComponent(redirectUrl)}`;
-    const result = await WebBrowser.openAuthSessionAsync(startUrl, redirectUrl);
+    const startUrl = `${base}/auth/google/start?redirect=${encodeURIComponent(redirectUrl)}&sessionId=${encodeURIComponent(sessionId)}`;
 
-    if (result.type !== 'success' || !result.url) {
+    let finished = false;
+    let polledToken: string | null = null;
+    let polledError: string | null = null;
+
+    const pollTimer = setInterval(async () => {
+      if (finished) return;
+      try {
+        const res = await fetch(`${base}/auth/google/session/${encodeURIComponent(sessionId)}`);
+        if (!res.ok) return;
+        const data = await res.json();
+        if (data.status === 'complete' && data.token) {
+          polledToken = data.token;
+          finished = true;
+          clearInterval(pollTimer);
+          WebBrowser.dismissBrowser();
+        } else if (data.status === 'error') {
+          polledError = data.error || 'Google sign-in failed';
+          finished = true;
+          clearInterval(pollTimer);
+          WebBrowser.dismissBrowser();
+        }
+      } catch {
+        // ignore transient network errors while browser is open
+      }
+    }, 1200);
+
+    try {
+      const result = await WebBrowser.openAuthSessionAsync(startUrl, redirectUrl);
+      finished = true;
+      clearInterval(pollTimer);
+
+      if (polledError) {
+        throw new Error(polledError);
+      }
+      if (polledToken) {
+        await setToken(polledToken);
+        return true;
+      }
+
+      if (result.type === 'success' && result.url) {
+        const parsed = Linking.parse(result.url);
+        const oauthError = typeof parsed.queryParams?.google_error === 'string' ? parsed.queryParams.google_error : null;
+        if (oauthError) {
+          throw new Error(oauthError);
+        }
+        const oauthToken = typeof parsed.queryParams?.token === 'string' ? parsed.queryParams.token : null;
+        if (oauthToken) {
+          await setToken(oauthToken);
+          return true;
+        }
+      }
+
+      // Final check in case callback completed right as the browser closed
+      try {
+        const res = await fetch(`${base}/auth/google/session/${encodeURIComponent(sessionId)}`);
+        if (res.ok) {
+          const data = await res.json();
+          if (data.status === 'complete' && data.token) {
+            await setToken(data.token);
+            return true;
+          }
+          if (data.status === 'error') {
+            throw new Error(data.error || 'Google sign-in failed');
+          }
+        }
+      } catch (e: any) {
+        if (e?.message && e.message !== 'Network request failed') throw e;
+      }
+
       return false;
+    } finally {
+      finished = true;
+      clearInterval(pollTimer);
     }
-
-    const parsed = Linking.parse(result.url);
-    const oauthError = typeof parsed.queryParams?.google_error === 'string' ? parsed.queryParams.google_error : null;
-    if (oauthError) {
-      throw new Error(oauthError);
-    }
-
-    const oauthToken = typeof parsed.queryParams?.token === 'string' ? parsed.queryParams.token : null;
-    if (!oauthToken) {
-      throw new Error('Google sign-in did not return a token');
-    }
-
-    await setToken(oauthToken);
-    return true;
   }
 
   async function logout() {
