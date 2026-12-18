@@ -3,6 +3,7 @@ import { Platform } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as WebBrowser from 'expo-web-browser';
 import * as Linking from 'expo-linking';
+import Constants from 'expo-constants';
 import { setAuthToken, API_BASE_URL } from '../api/client';
 import { authApi } from '../api/auth';
 
@@ -131,8 +132,18 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
 
     const sessionId = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}-${Math.random().toString(36).slice(2)}`;
-    const rawRedirectUrl = Linking.createURL('auth-callback');
-    const redirectUrl = rawRedirectUrl.replace(/^exps:\/\//, 'exp://');
+    const hostUri =
+      Constants.expoConfig?.hostUri ||
+      (Constants as any).expoGoConfig?.debuggerHost ||
+      (Constants as any).manifest2?.extra?.expoGo?.debuggerHost;
+    const isExpoGo =
+      Constants.appOwnership === 'expo' ||
+      Constants.executionEnvironment === 'storeClient' ||
+      Boolean((Constants as any).expoGoConfig);
+    const redirectUrl =
+      isExpoGo && hostUri
+        ? `exp://${hostUri.replace(/^https?:\/\//, '')}/--/auth-callback`
+        : Linking.createURL('auth-callback').replace(/^exps:\/\//, 'exp://');
     console.log('[GoogleAuth] redirectUrl =', redirectUrl);
     const startUrl = `${base}/auth/google/start?redirect=${encodeURIComponent(redirectUrl)}&sessionId=${encodeURIComponent(sessionId)}`;
 
