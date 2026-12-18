@@ -44,71 +44,8 @@ function appendQuery(baseUrl: string, key: string, value: string) {
   return `${baseUrl}${sep}${encodeURIComponent(key)}=${encodeURIComponent(value)}`;
 }
 
-function escapeHtml(str: string) {
-  return str
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;');
-}
-
-function toAndroidExpoIntentUrl(targetUrl: string): string | null {
-  const match = targetUrl.match(/^(exps?):\/\/(.*)$/i);
-  if (!match) return null;
-  const scheme = match[1].toLowerCase();
-  const rest = match[2];
-  return `intent://${rest}#Intent;scheme=${scheme};package=host.exp.exponent;end`;
-}
-
-function sendOAuthRedirect(req: Request, res: any, targetUrl: string) {
-  if (targetUrl.startsWith('http://') || targetUrl.startsWith('https://')) {
-    res.redirect(targetUrl);
-    return;
-  }
-
-  const ua = (req.get('user-agent') || '').toLowerCase();
-  const isAndroid = ua.includes('android');
-  const androidIntent = isAndroid ? toAndroidExpoIntentUrl(targetUrl) : null;
-
-  if (!isAndroid) {
-    res.redirect(targetUrl);
-    return;
-  }
-
-  const primaryUrl = androidIntent || targetUrl;
-  const safeHref = escapeHtml(primaryUrl);
-  const safeFallbackHref = escapeHtml(targetUrl);
-  const jsUrl = JSON.stringify(primaryUrl);
-  res.setHeader('Content-Security-Policy', "default-src 'self' 'unsafe-inline';");
-  res.setHeader('Content-Type', 'text/html; charset=utf-8');
-  res.send(`<!doctype html>
-<html>
-  <head>
-    <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Returning to KRIS...</title>
-    <style>
-      body { font-family: -apple-system, BlinkMacSystemFont, sans-serif; display: flex; align-items: center; justify-content: center; min-height: 100vh; margin: 0; background: #f8fafc; color: #0f172a; }
-      .card { background: #fff; padding: 28px 24px; border-radius: 16px; box-shadow: 0 4px 20px rgba(15,23,42,0.08); text-align: center; max-width: 320px; width: 90%; }
-      h2 { margin: 0 0 8px; font-size: 20px; }
-      p { margin: 0 0 20px; font-size: 14px; color: #475569; }
-      a.btn { display: inline-block; background: #2563eb; color: #fff; text-decoration: none; font-weight: 600; padding: 14px 22px; border-radius: 12px; font-size: 15px; }
-      .sub { margin-top: 14px; font-size: 12px; color: #64748b; }
-    </style>
-  </head>
-  <body>
-    <div class="card">
-      <h2>Signed in!</h2>
-      <p>Returning to the KRIS app...</p>
-      <a class="btn" href="${safeHref}">Open KRIS App</a>
-      <div class="sub"><a href="${safeFallbackHref}" style="color:#64748b;">Or tap here / close tab to return</a></div>
-    </div>
-    <script>
-      window.location.replace(${jsUrl});
-    </script>
-  </body>
-</html>`);
+function sendOAuthRedirect(_req: Request, res: any, targetUrl: string) {
+  res.redirect(302, targetUrl);
 }
 
 router.post(

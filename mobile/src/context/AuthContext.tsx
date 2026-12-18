@@ -131,7 +131,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
 
     const sessionId = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}-${Math.random().toString(36).slice(2)}`;
-    const redirectUrl = Linking.createURL('auth-callback');
+    const rawRedirectUrl = Linking.createURL('auth-callback');
+    const redirectUrl = rawRedirectUrl.replace(/^exps:\/\//, 'exp://');
+    console.log('[GoogleAuth] redirectUrl =', redirectUrl);
     const startUrl = `${base}/auth/google/start?redirect=${encodeURIComponent(redirectUrl)}&sessionId=${encodeURIComponent(sessionId)}`;
 
     let finished = false;
@@ -161,7 +163,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }, 1200);
 
     try {
-      const result = await WebBrowser.openAuthSessionAsync(startUrl, redirectUrl);
+      const result = await WebBrowser.openAuthSessionAsync(startUrl, redirectUrl, {
+        createTask: false,
+      });
       finished = true;
       clearInterval(pollTimer);
 
