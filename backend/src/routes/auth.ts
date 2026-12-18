@@ -32,6 +32,53 @@ function appendQuery(baseUrl: string, key: string, value: string) {
   return `${baseUrl}${sep}${encodeURIComponent(key)}=${encodeURIComponent(value)}`;
 }
 
+function escapeHtml(str: string) {
+  return str
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function sendOAuthRedirect(res: any, targetUrl: string) {
+  if (targetUrl.startsWith('http://') || targetUrl.startsWith('https://')) {
+    res.redirect(targetUrl);
+    return;
+  }
+
+  const safeHref = escapeHtml(targetUrl);
+  const jsUrl = JSON.stringify(targetUrl);
+  res.setHeader('Content-Security-Policy', "default-src 'self' 'unsafe-inline';");
+  res.setHeader('Content-Type', 'text/html; charset=utf-8');
+  res.send(`<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta http-equiv="refresh" content="0;url=${safeHref}" />
+    <title>Returning to KRIS...</title>
+    <style>
+      body { font-family: -apple-system, BlinkMacSystemFont, sans-serif; display: flex; align-items: center; justify-content: center; min-height: 100vh; margin: 0; background: #f8fafc; color: #0f172a; }
+      .card { background: #fff; padding: 28px 24px; border-radius: 16px; box-shadow: 0 4px 20px rgba(15,23,42,0.08); text-align: center; max-width: 320px; width: 90%; }
+      h2 { margin: 0 0 8px; font-size: 20px; }
+      p { margin: 0 0 20px; font-size: 14px; color: #475569; }
+      a.btn { display: inline-block; background: #2563eb; color: #fff; text-decoration: none; font-weight: 600; padding: 14px 22px; border-radius: 12px; font-size: 15px; }
+    </style>
+  </head>
+  <body>
+    <div class="card">
+      <h2>Signed in!</h2>
+      <p>Returning to the KRIS app...</p>
+      <a class="btn" href="${safeHref}">Open KRIS App</a>
+    </div>
+    <script>
+      window.location.replace(${jsUrl});
+    </script>
+  </body>
+</html>`);
+}
+
 router.post(
   '/register',
   asyncHandler(async (req, res) => {
@@ -156,14 +203,14 @@ router.get(
     }
 
     if (oauthError || !code) {
-      res.redirect(appendQuery(redirect, 'google_error', oauthError || 'Sign-in cancelled'));
+      sendOAuthRedirect(res, appendQuery(redirect, 'google_error', oauthError || 'Sign-in cancelled'));
       return;
     }
 
     const clientId = process.env.GOOGLE_CLIENT_ID;
     const clientSecret = process.env.GOOGLE_CLIENT_SECRET;
     if (!clientId || !clientSecret) {
-      res.redirect(appendQuery(redirect, 'google_error', 'Google Sign-In is not configured'));
+      sendOAuthRedirect(res, appendQuery(redirect, 'google_error', 'Google Sign-In is not configured'));
       return;
     }
 
@@ -180,13 +227,13 @@ router.get(
     });
 
     if (!tokenRes.ok) {
-      res.redirect(appendQuery(redirect, 'google_error', 'Failed to exchange Google auth code'));
+      sendOAuthRedirect(res, appendQuery(redirect, 'google_error', 'Failed to exchange Google auth code'));
       return;
     }
 
     const tokenJson = (await tokenRes.json()) as { access_token?: string };
     if (!tokenJson.access_token) {
-      res.redirect(appendQuery(redirect, 'google_error', 'Missing Google access token'));
+      sendOAuthRedirect(res, appendQuery(redirect, 'google_error', 'Missing Google access token'));
       return;
     }
 
@@ -195,7 +242,7 @@ router.get(
     });
 
     if (!profileRes.ok) {
-      res.redirect(appendQuery(redirect, 'google_error', 'Failed to load Google profile'));
+      sendOAuthRedirect(res, appendQuery(redirect, 'google_error', 'Failed to load Google profile'));
       return;
     }
 
@@ -207,7 +254,7 @@ router.get(
 
     const email = profile.email?.trim().toLowerCase();
     if (!email) {
-      res.redirect(appendQuery(redirect, 'google_error', 'Google account has no email address'));
+      sendOAuthRedirect(res, appendQuery(redirect, 'google_error', 'Google account has no email address'));
       return;
     }
 
@@ -228,7 +275,7 @@ router.get(
     }
 
     const token = createToken({ userId: user.id, email: user.email });
-    res.redirect(appendQuery(redirect, 'token', token));
+    sendOAuthRedirect(res, appendQuery(redirect, 'token', token));
   })
 );
 

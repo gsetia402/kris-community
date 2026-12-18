@@ -46,6 +46,26 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     loadToken();
   }, []);
 
+  useEffect(() => {
+    if (Platform.OS === 'web') return;
+
+    async function handleIncomingUrl(url: string | null) {
+      if (!url) return;
+      const parsed = Linking.parse(url);
+      const oauthToken = typeof parsed.queryParams?.token === 'string' ? parsed.queryParams.token : null;
+      if (oauthToken) {
+        WebBrowser.dismissBrowser();
+        await setToken(oauthToken);
+      }
+    }
+
+    Linking.getInitialURL().then(handleIncomingUrl).catch(() => {});
+    const sub = Linking.addEventListener('url', ({ url }) => {
+      handleIncomingUrl(url);
+    });
+    return () => sub.remove();
+  }, []);
+
   async function loadToken() {
     try {
       if (Platform.OS === 'web' && typeof window !== 'undefined') {
