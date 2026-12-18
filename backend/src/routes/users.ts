@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { prisma } from '../lib/prisma';
-import { authenticate, AuthRequest } from '../lib/auth';
+import { authenticate, AuthRequest, createToken } from '../lib/auth';
 import { asyncHandler } from '../lib/asyncHandler';
 import { updateProfileSchema } from '../lib/validation';
 import { omitPassword, slugify, publicUserSelect, singleString } from '../lib/api';
@@ -31,7 +31,8 @@ router.get(
       return;
     }
 
-    res.json({ user: omitPassword(user) });
+    const token = createToken({ userId: user.id, email: user.email });
+    res.json({ user: omitPassword(user), token });
   })
 );
 
@@ -94,6 +95,9 @@ router.patch(
         handle: body.handle,
         bio: body.bio,
         avatarUrl: body.avatarUrl,
+        phone: body.phone,
+        ageGroup: body.ageGroup,
+        gender: body.gender,
         city: body.city,
         latitude: body.latitude,
         longitude: body.longitude,

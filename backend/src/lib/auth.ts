@@ -8,7 +8,7 @@ export interface AuthRequest extends Request {
 }
 
 export function createToken(payload: { userId: string; email: string }) {
-  return jwt.sign(payload, JWT_SECRET, { expiresIn: '30d' });
+  return jwt.sign(payload, JWT_SECRET, { expiresIn: '365d' });
 }
 
 export function verifyToken(token: string) {

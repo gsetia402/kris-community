@@ -15,6 +15,9 @@ interface User {
   handle?: string | null;
   bio?: string | null;
   avatarUrl?: string | null;
+  phone?: string | null;
+  ageGroup?: string | null;
+  gender?: string | null;
   city?: string | null;
   interests?: any[];
 }
@@ -23,6 +26,7 @@ interface AuthContextType {
   user: User | null;
   token: string | null;
   isLoading: boolean;
+  needsProfileCompletion: boolean;
   login: (email: string, password: string) => Promise<void>;
   register: (data: any) => Promise<void>;
   signInWithGoogle: () => Promise<boolean>;
@@ -75,6 +79,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     try {
       const { data } = await authApi.getMe();
       setUser(data.user);
+      if (data.token) {
+        await setAuthToken(data.token);
+        setTokenState(data.token);
+      }
     } catch {
       setUser(null);
     } finally {
@@ -135,13 +143,38 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     try {
       const { data } = await authApi.getMe();
       setUser(data.user);
+      if (data.token) {
+        await setAuthToken(data.token);
+        setTokenState(data.token);
+      }
     } catch {
       setUser(null);
     }
   }
 
+  const needsProfileCompletion = Boolean(
+    user &&
+      (!user.name?.trim() ||
+        !user.phone?.trim() ||
+        !user.ageGroup?.trim() ||
+        !user.gender?.trim())
+  );
+
   return (
-    <AuthContext.Provider value={{ user, token, isLoading, login, register, signInWithGoogle, logout, refresh, setToken }}>
+    <AuthContext.Provider
+      value={{
+        user,
+        token,
+        isLoading,
+        needsProfileCompletion,
+        login,
+        register,
+        signInWithGoogle,
+        logout,
+        refresh,
+        setToken,
+      }}
+    >
       {children}
     </AuthContext.Provider>
   );

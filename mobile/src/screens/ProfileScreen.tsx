@@ -9,6 +9,8 @@ import { eventsApi } from '../api/events';
 import { categoriesApi, Category } from '../api/categories';
 import { Button } from '../components/Button';
 import { Avatar } from '../components/Avatar';
+import { pickImage, toDataUri } from '../lib/images';
+import { AGE_GROUPS, GENDER_OPTIONS } from './CompleteProfileScreen';
 import { colors, typography, spacing, borderRadius, shadows } from '../theme';
 
 interface ProfileScreenProps {
@@ -32,8 +34,13 @@ export function ProfileScreen({
 }: ProfileScreenProps) {
   const insets = useSafeAreaInsets();
   const { user, logout, refresh } = useAuth();
+  const [name, setName] = useState(user?.name || '');
+  const [phone, setPhone] = useState(user?.phone || '');
+  const [ageGroup, setAgeGroup] = useState(user?.ageGroup || '');
+  const [gender, setGender] = useState(user?.gender || '');
   const [city, setCity] = useState(user?.city || '');
   const [bio, setBio] = useState(user?.bio || '');
+  const [uploadingPhoto, setUploadingPhoto] = useState(false);
   const [editing, setEditing] = useState(false);
   const [saving, setSaving] = useState(false);
   const [stats, setStats] = useState({ communities: 0, events: 0, connections: 0 });
@@ -43,6 +50,12 @@ export function ProfileScreen({
   const [draftInterests, setDraftInterests] = useState<string[]>([]);
 
   useEffect(() => {
+    setName(user?.name || '');
+    setPhone(user?.phone || '');
+    setAgeGroup(user?.ageGroup || '');
+    setGender(user?.gender || '');
+    setCity(user?.city || '');
+    setBio(user?.bio || '');
     loadStats();
   }, [user]);
 
@@ -68,10 +81,31 @@ export function ProfileScreen({
     }
   }
 
+  async function handleUpdatePhoto() {
+    const picked = await pickImage({ allowsEditing: true, aspect: [1, 1], quality: 0.6 });
+    if (!picked) return;
+    setUploadingPhoto(true);
+    try {
+      await authApi.updateMe({ avatarUrl: toDataUri(picked) });
+      await refresh();
+    } catch (err: any) {
+      Alert.alert('Error', err.response?.data?.error || 'Could not update profile photo');
+    } finally {
+      setUploadingPhoto(false);
+    }
+  }
+
   async function save() {
     setSaving(true);
     try {
-      await authApi.updateMe({ city, bio });
+      await authApi.updateMe({
+        name: name.trim() || user?.name,
+        phone: phone.trim() || undefined,
+        ageGroup: ageGroup || undefined,
+        gender: gender || undefined,
+        city,
+        bio,
+      });
       await refresh();
       setEditing(false);
     } catch (err: any) {
@@ -137,7 +171,17 @@ export function ProfileScreen({
         </View>
 
         <View style={styles.hero}>
-          <Avatar url={user?.avatarUrl} name={user?.name || '?'} size={80} style={styles.avatar} />
+          <TouchableOpacity
+            style={styles.avatarButton}
+            onPress={handleUpdatePhoto}
+            disabled={uploadingPhoto}
+            activeOpacity={0.8}
+          >
+            <Avatar url={user?.avatarUrl} name={user?.name || '?'} size={80} style={styles.avatar} />
+            <View style={styles.avatarCameraBadge}>
+              <Ionicons name="camera" size={14} color={colors.surface} />
+            </View>
+          </TouchableOpacity>
           <View style={styles.heroText}>
             <Text style={styles.name}>{user?.name}</Text>
             {user?.city ? (
@@ -171,7 +215,66 @@ export function ProfileScreen({
       <View style={styles.content}>
         {editing ? (
           <View style={[styles.card, styles.formCard]}>
-            <Text style={styles.sectionTitle}>Edit Profile</Text>
+            <View style={styles.editHeaderRow}>
+              <Text style={styles.sectionTitle}>Edit Profile</Text>
+              <TouchableOpacity onPress={handleUpdatePhoto} disabled={uploadingPhoto}>
+                <Text style={styles.editLink}>{uploadingPhoto ? 'Updating...' : 'Change photo'}</Text>
+              </TouchableOpacity>
+            </View>
+
+            <Text style={styles.label}>Full name</Text>
+            <TextInput
+              style={styles.input}
+              value={name}
+              onChangeText={setName}
+              placeholder="Your name"
+              placeholderTextColor={colors.textMuted}
+            />
+
+            <Text style={styles.label}>Phone number</Text>
+            <TextInput
+              style={styles.input}
+              value={phone}
+              onChangeText={setPhone}
+              placeholder="+91 98765 43210"
+              placeholderTextColor={colors.textMuted}
+              keyboardType="phone-pad"
+            />
+
+            <Text style={styles.label}>Age group</Text>
+            <View style={styles.capsuleRow}>
+              {AGE_GROUPS.map((group) => {
+                const selected = ageGroup === group;
+                return (
+                  <TouchableOpacity
+                    key={group}
+                    style={[styles.capsule, selected && styles.capsuleSelected]}
+                    onPress={() => setAgeGroup(group)}
+                    activeOpacity={0.8}
+                  >
+                    <Text style={[styles.capsuleText, selected && styles.capsuleTextSelected]}>{group}</Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+
+            <Text style={styles.label}>Gender</Text>
+            <View style={styles.capsuleRow}>
+              {GENDER_OPTIONS.map((option) => {
+                const selected = gender === option;
+                return (
+                  <TouchableOpacity
+                    key={option}
+                    style={[styles.capsule, selected && styles.capsuleSelected]}
+                    onPress={() => setGender(option)}
+                    activeOpacity={0.8}
+                  >
+                    <Text style={[styles.capsuleText, selected && styles.capsuleTextSelected]}>{option}</Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+
             <Text style={styles.label}>Exploration city</Text>
             <TextInput
               style={styles.input}
@@ -181,7 +284,7 @@ export function ProfileScreen({
               placeholderTextColor={colors.textMuted}
             />
 
-            <Text style={styles.label}>Bio</Text>
+            <Text style={styles.label}>Bio (optional)</Text>
             <TextInput
               style={[styles.input, { height: 80, textAlignVertical: 'top' }]}
               value={bio}
@@ -410,5 +513,54 @@ const styles = StyleSheet.create({
   closePickerText: { ...typography.body, color: colors.primary, fontWeight: '700' },
   logout: {
     marginTop: spacing.md,
+  },
+  avatarButton: {
+    position: 'relative',
+  },
+  avatarCameraBadge: {
+    position: 'absolute',
+    right: -2,
+    bottom: -2,
+    width: 26,
+    height: 26,
+    borderRadius: 13,
+    backgroundColor: colors.primary,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 2,
+    borderColor: colors.surface,
+  },
+  editHeaderRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: spacing.xs,
+  },
+  capsuleRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+    marginBottom: spacing.md,
+  },
+  capsule: {
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: borderRadius.full,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.background,
+  },
+  capsuleSelected: {
+    borderColor: colors.primary,
+    backgroundColor: colors.primaryLight,
+  },
+  capsuleText: {
+    fontSize: 13,
+    fontWeight: '500',
+    color: colors.text,
+  },
+  capsuleTextSelected: {
+    color: colors.primary,
+    fontWeight: '600',
   },
 });

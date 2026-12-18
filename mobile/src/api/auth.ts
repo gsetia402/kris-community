@@ -18,6 +18,9 @@ export interface ProfileUpdateInput {
   handle?: string;
   bio?: string;
   avatarUrl?: string;
+  phone?: string;
+  ageGroup?: string;
+  gender?: string;
   city?: string;
   latitude?: number;
   longitude?: number;

@@ -6,6 +6,7 @@ import { useAuth } from '../context/AuthContext';
 import { OnboardingProvider, useOnboarding } from '../context/OnboardingContext';
 import { WelcomeScreen } from '../screens/WelcomeScreen';
 import { SignInScreen } from '../screens/SignInScreen';
+import { CompleteProfileScreen } from '../screens/CompleteProfileScreen';
 import { AccountScreen } from '../screens/onboarding/AccountScreen';
 import { UserInfoScreen } from '../screens/onboarding/UserInfoScreen';
 import { PreferenceScreen } from '../screens/onboarding/PreferenceScreen';
@@ -236,9 +237,10 @@ function MemberListWrapper(props: any) {
 }
 
 function RootStack() {
-  const { user, isLoading } = useAuth();
+  const { user, isLoading, needsProfileCompletion } = useAuth();
 
   if (isLoading) return <Loading message="Starting KRIS..." />;
+  if (user && needsProfileCompletion) return <CompleteProfileScreen />;
 
   return (
     <Stack.Navigator

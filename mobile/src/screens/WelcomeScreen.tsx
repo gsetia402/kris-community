@@ -62,24 +62,15 @@ export function WelcomeScreen({ onGetStarted, onSignIn }: Props) {
         </View>
 
         <View style={styles.footer}>
-          <TouchableOpacity style={styles.googleButton} onPress={handleGoogle} disabled={googleLoading} activeOpacity={0.85}>
-            {googleLoading ? (
-              <ActivityIndicator size="small" color={colors.text} />
-            ) : (
-              <Ionicons name="logo-google" size={20} color={colors.text} />
-            )}
-            <Text style={styles.googleButtonText}>Continue with Google</Text>
-          </TouchableOpacity>
           {error ? <Text style={styles.error}>{error}</Text> : null}
-          <TouchableOpacity style={styles.button} onPress={onGetStarted} activeOpacity={0.85}>
-            <Text style={styles.buttonText}>Sign up with Email</Text>
+          <TouchableOpacity style={styles.button} onPress={handleGoogle} disabled={googleLoading} activeOpacity={0.85}>
+            {googleLoading ? (
+              <ActivityIndicator size="small" color={colors.surface} />
+            ) : (
+              <Ionicons name="logo-google" size={20} color={colors.surface} />
+            )}
+            <Text style={styles.buttonText}>Continue with Google</Text>
           </TouchableOpacity>
-          <Text style={styles.signInRow}>
-            Already have an account?{' '}
-            <Text style={styles.signInLink} onPress={onSignIn}>
-              Sign in
-            </Text>
-          </Text>
         </View>
       </View>
     </SafeAreaView>
@@ -206,8 +197,10 @@ const styles = StyleSheet.create({
     height: 56,
     borderRadius: 16,
     backgroundColor: colors.primary,
+    flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
+    gap: 10,
   },
   buttonText: {
     fontSize: 16,

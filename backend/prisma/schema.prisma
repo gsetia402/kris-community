@@ -66,6 +66,7 @@ model User {
   bio           String?
   avatarUrl     String?
   gender        String?
+  ageGroup      String?
   phone         String?
   city          String?
   latitude      Float?
