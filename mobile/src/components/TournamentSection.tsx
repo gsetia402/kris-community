@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import {
   Alert,
+  Linking,
   Modal,
   StyleSheet,
   Text,
@@ -18,6 +19,7 @@ import {
 } from '../lib/sports';
 import { Avatar } from './Avatar';
 import { Button } from './Button';
+import { WithdrawModal } from './WithdrawModal';
 import { colors, typography, spacing, borderRadius, shadows } from '../theme';
 
 interface TournamentSectionProps {
@@ -82,6 +84,7 @@ export function TournamentSection({
   const [partnerName, setPartnerName] = useState('');
   const [guestPhone, setGuestPhone] = useState('');
   const [formError, setFormError] = useState<string | null>(null);
+  const [removingEntry, setRemovingEntry] = useState<any>(null);
 
   const entries: any[] = tournament.entries || [];
   const matches: any[] = tournament.matches || [];
@@ -113,11 +116,24 @@ export function TournamentSection({
     }
   }
 
-  async function handleRemoveEntry(entryId: string) {
+  function handleCallEntry(entry: any) {
+    const phone = (entry.guestPhone || entry.captain?.phone || '').trim();
+    if (!phone) {
+      Alert.alert('No Phone Number', `No phone number is available for ${entry.name}.`);
+      return;
+    }
+    Linking.openURL(`tel:${phone.replace(/\s+/g, '')}`).catch(() => {
+      Alert.alert('Call', `Phone: ${phone}`);
+    });
+  }
+
+  async function confirmRemoveEntry(_reason: string) {
+    if (!removingEntry) return;
     setBusy(true);
     try {
-      const { data } = await tournamentsApi.removeEntry(tournament.id, entryId);
+      const { data } = await tournamentsApi.removeEntry(tournament.id, removingEntry.id);
       onUpdated(data.tournament);
+      setRemovingEntry(null);
     } catch (err: any) {
       Alert.alert('Error', err.response?.data?.error || 'Could not remove entry');
     } finally {
@@ -306,35 +322,78 @@ export function TournamentSection({
           {entries.length === 0 ? (
             <Text style={styles.emptyText}>No players or teams registered yet.</Text>
           ) : (
-            entries.map((entry, idx) => (
-              <View key={entry.id} style={styles.entryRow}>
-                <View style={styles.seedBadge}>
-                  <Text style={styles.seedText}>#{entry.seed || idx + 1}</Text>
+            entries.map((entry, idx) => {
+              const entryPhone = (entry.guestPhone || entry.captain?.phone || '').trim();
+              return (
+                <View key={entry.id} style={styles.entryCard}>
+                  <View style={styles.entryCardTop}>
+                    <View style={styles.seedBadge}>
+                      <Text style={styles.seedText}>#{entry.seed || idx + 1}</Text>
+                    </View>
+                    <Avatar url={entry.captain?.avatarUrl} name={entry.name || entry.captain?.name} size={42} />
+                    <View style={styles.entryInfo}>
+                      <View style={styles.entryTitleRow}>
+                        <Text style={styles.entryName} numberOfLines={1}>
+                          {entry.name}
+                        </Text>
+                        {entry.isGuestEntry ? (
+                          <View style={styles.guestBadge}>
+                            <Text style={styles.guestBadgeText}>Guest</Text>
+                          </View>
+                        ) : null}
+                      </View>
+                      <View style={styles.entryBadgesRow}>
+                        {entry.category ? (
+                          <View style={styles.categoryBadge}>
+                            <Text style={styles.categoryBadgeText}>
+                              {formatCategoryLabel(entry.category)}
+                            </Text>
+                          </View>
+                        ) : null}
+                        <Text style={styles.entrySub} numberOfLines={1}>
+                          {entry.partnerName
+                            ? `Partner: ${entry.partnerName}`
+                            : entry.isGuestEntry
+                              ? `Added by ${entry.captain?.name || 'Host'}`
+                              : entry.captain?.name || ''}
+                        </Text>
+                      </View>
+                      {entryPhone && isOrganizer ? (
+                        <Text style={styles.entryPhoneText}>{entryPhone}</Text>
+                      ) : null}
+                    </View>
+                    <View style={styles.entryActions}>
+                      {isOrganizer ? (
+                        <TouchableOpacity
+                          onPress={() => handleCallEntry(entry)}
+                          style={[
+                            styles.callBtn,
+                            !entryPhone && styles.callBtnMuted,
+                          ]}
+                          activeOpacity={0.8}
+                        >
+                          <Ionicons
+                            name="call-outline"
+                            size={17}
+                            color={entryPhone ? '#15803D' : colors.textMuted}
+                          />
+                        </TouchableOpacity>
+                      ) : null}
+                      {isOrganizer && tournament.status === 'REGISTRATION_OPEN' ? (
+                        <TouchableOpacity
+                          onPress={() => setRemovingEntry(entry)}
+                          style={styles.removeBtn}
+                          disabled={busy}
+                          activeOpacity={0.8}
+                        >
+                          <Ionicons name="trash-outline" size={17} color={colors.error} />
+                        </TouchableOpacity>
+                      ) : null}
+                    </View>
+                  </View>
                 </View>
-                <Avatar url={entry.captain?.avatarUrl} name={entry.captain?.name || entry.name} size={36} />
-                <View style={styles.entryInfo}>
-                  <Text style={styles.entryName}>{entry.name}</Text>
-                  <Text style={styles.entrySub}>
-                    {entry.category ? `${formatCategoryLabel(entry.category)} · ` : ''}
-                    {entry.isGuestEntry
-                      ? `Guest (added by ${entry.captain?.name || 'Host'})`
-                      : `Registered by ${entry.captain?.name}`}
-                    {entry.partnerName ? ` · Partner: ${entry.partnerName}` : ''}
-                    {entry.guestPhone ? ` · ${entry.guestPhone}` : ''}
-                    {entry.members?.length ? ` · ${entry.members.join(', ')}` : ''}
-                  </Text>
-                </View>
-                {isOrganizer && tournament.status === 'REGISTRATION_OPEN' ? (
-                  <TouchableOpacity
-                    onPress={() => handleRemoveEntry(entry.id)}
-                    style={styles.removeBtn}
-                    disabled={busy}
-                  >
-                    <Ionicons name="trash-outline" size={18} color={colors.error} />
-                  </TouchableOpacity>
-                ) : null}
-              </View>
-            ))
+              );
+            })
           )}
         </View>
       ) : null}
@@ -676,6 +735,15 @@ export function TournamentSection({
           </View>
         </View>
       </Modal>
+
+      <WithdrawModal
+        visible={!!removingEntry}
+        title="Remove Entry"
+        eventTitle={removingEntry ? `${removingEntry.name} (${tournament.sport})` : tournament.sport}
+        loading={busy}
+        onClose={() => setRemovingEntry(null)}
+        onConfirm={confirmRemoveEntry}
+      />
     </View>
   );
 }
@@ -764,6 +832,75 @@ const styles = StyleSheet.create({
   },
   organizerBar: { marginBottom: spacing.md },
   emptyText: { ...typography.caption, color: colors.textLight, textAlign: 'center', paddingVertical: spacing.md },
+  entryCard: {
+    backgroundColor: colors.surface,
+    borderRadius: 16,
+    padding: 12,
+    marginBottom: 10,
+    borderWidth: 1,
+    borderColor: colors.border,
+    ...shadows.small,
+  },
+  entryCardTop: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  entryTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  entryBadgesRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    marginTop: 4,
+    flexWrap: 'wrap',
+  },
+  categoryBadge: {
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: 999,
+    backgroundColor: colors.primaryLight,
+  },
+  categoryBadgeText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: colors.primary,
+  },
+  guestBadge: {
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: 999,
+    backgroundColor: '#FEF3C7',
+  },
+  guestBadgeText: {
+    fontSize: 10,
+    fontWeight: '700',
+    color: '#92400E',
+  },
+  entryPhoneText: {
+    fontSize: 11,
+    color: colors.textLight,
+    marginTop: 3,
+  },
+  entryActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  callBtn: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    backgroundColor: '#DCFCE7',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  callBtnMuted: {
+    backgroundColor: colors.background,
+  },
   entryRow: {
     flexDirection: 'row',
     alignItems: 'center',

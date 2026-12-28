@@ -32,6 +32,8 @@ import { Ionicons } from '@expo/vector-icons';
 import { authApi } from '../api/auth';
 import { communitiesApi } from '../api/communities';
 import { eventsApi } from '../api/events';
+import { tournamentsApi } from '../api/tournaments';
+import { formatCategoryLabel } from '../lib/sports';
 import { toDataUri } from '../lib/images';
 
 const Tab = createBottomTabNavigator();
@@ -264,6 +266,7 @@ function MemberListWrapper(props: any) {
   const { user } = useAuth();
   const [members, setMembers] = useState<any[]>([]);
   const [isHost, setIsHost] = useState(false);
+  const [isTournamentList, setIsTournamentList] = useState(false);
   const [loading, setLoading] = useState(true);
 
   async function load() {
@@ -273,10 +276,45 @@ function MemberListWrapper(props: any) {
         const { data } = await communitiesApi.members(id);
         setMembers(data.members);
         setIsHost(false);
+        setIsTournamentList(false);
       } else {
         const { data } = await eventsApi.get(id);
-        setMembers(data.event.registrations || []);
+        const regs = data.event.registrations || [];
         setIsHost(Boolean(data.event.isHost));
+        if (data.event.tournament) {
+          setIsTournamentList(true);
+          try {
+            const tRes = await tournamentsApi.getByEvent(id);
+            const entries = tRes.data.tournament?.entries || [];
+            const regByUserId = new Map<string, any>(regs.map((r: any) => [r.user?.id, r]));
+            const mappedEntries = entries.map((e: any) => {
+              const matchingReg = !e.isGuestEntry && e.captain?.id ? regByUserId.get(e.captain.id) : null;
+              return {
+                id: e.id,
+                role: e.category ? formatCategoryLabel(e.category) : undefined,
+                isCoHost: Boolean(matchingReg?.isCoHost),
+                user: {
+                  id: e.isGuestEntry ? undefined : e.captain?.id,
+                  name: e.name,
+                  avatarUrl: e.isGuestEntry ? null : e.captain?.avatarUrl,
+                  phone: e.guestPhone || e.captain?.phone || null,
+                  city: e.partnerName
+                    ? `Partner: ${e.partnerName}`
+                    : e.isGuestEntry
+                      ? `Guest · Added by ${e.captain?.name || 'Host'}`
+                      : e.captain?.name || 'Participant',
+                  bio: e.members?.length ? `Members: ${e.members.join(', ')}` : undefined,
+                },
+              };
+            });
+            setMembers(mappedEntries.length > 0 ? mappedEntries : regs);
+          } catch {
+            setMembers(regs);
+          }
+        } else {
+          setIsTournamentList(false);
+          setMembers(regs);
+        }
       }
     } finally {
       setLoading(false);
@@ -316,7 +354,13 @@ function MemberListWrapper(props: any) {
 
   return (
     <MemberListScreen
-      title={type === 'community' ? 'Community Members' : 'Event Members'}
+      title={
+        type === 'community'
+          ? 'Community Members'
+          : isTournamentList
+            ? 'Tournament Entries'
+            : 'Event Members'
+      }
       members={members}
       onBack={props.navigation.goBack}
       canRemove={type === 'event' && isHost}

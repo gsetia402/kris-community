@@ -1,5 +1,17 @@
 import React, { useEffect, useState } from 'react';
-import { View, Text, StyleSheet, ScrollView, Image, TouchableOpacity, Alert, Platform } from 'react-native';
+import {
+  View,
+  Text,
+  StyleSheet,
+  ScrollView,
+  Image,
+  TouchableOpacity,
+  Alert,
+  Platform,
+  Linking,
+  Modal,
+  TextInput,
+} from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useAuth } from '../context/AuthContext';
 import { eventsApi } from '../api/events';
@@ -30,6 +42,12 @@ export function EventDetailScreen({ eventId, onBack, onRequireAuth, onCommunityP
   const [registerModalVisible, setRegisterModalVisible] = useState(false);
   const [guestRegisterMode, setGuestRegisterMode] = useState(false);
   const [withdrawModalVisible, setWithdrawModalVisible] = useState(false);
+  const [editModalVisible, setEditModalVisible] = useState(false);
+  const [editTitle, setEditTitle] = useState('');
+  const [editLocation, setEditLocation] = useState('');
+  const [editDescription, setEditDescription] = useState('');
+  const [editMaxAttendees, setEditMaxAttendees] = useState('');
+  const [savingEdit, setSavingEdit] = useState(false);
   const [coHostBusyId, setCoHostBusyId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [actionLoading, setActionLoading] = useState(false);
@@ -56,6 +74,81 @@ export function EventDetailScreen({ eventId, onBack, onRequireAuth, onCommunityP
     } finally {
       setLoading(false);
     }
+  }
+
+  function openDirections() {
+    const dest =
+      event?.latitude && event?.longitude
+        ? `${event.latitude},${event.longitude}`
+        : encodeURIComponent(event?.location || '');
+    if (!dest) {
+      Alert.alert('Location unavailable', 'No location has been set for this event.');
+      return;
+    }
+    const url = `https://www.google.com/maps/dir/?api=1&destination=${dest}`;
+    Linking.openURL(url).catch(() => Alert.alert('Directions', event?.location || 'Unable to open maps'));
+  }
+
+  function openEditEventModal() {
+    if (!event) return;
+    setEditTitle(event.title || '');
+    setEditLocation(event.location || '');
+    setEditDescription(event.description || '');
+    setEditMaxAttendees(event.maxAttendees ? String(event.maxAttendees) : '');
+    setEditModalVisible(true);
+  }
+
+  async function saveEventEdits() {
+    if (!editTitle.trim()) {
+      Alert.alert('Required', 'Event title cannot be empty.');
+      return;
+    }
+    setSavingEdit(true);
+    try {
+      const parsedMax = editMaxAttendees.trim() ? parseInt(editMaxAttendees.trim(), 10) : undefined;
+      await eventsApi.update(eventId, {
+        title: editTitle.trim(),
+        location: editLocation.trim() || undefined,
+        description: editDescription.trim() || undefined,
+        ...(parsedMax && !Number.isNaN(parsedMax) ? { maxAttendees: parsedMax } : {}),
+      });
+      setEditModalVisible(false);
+      await load();
+    } catch (err: any) {
+      Alert.alert('Error', err.response?.data?.error || 'Could not update event');
+    } finally {
+      setSavingEdit(false);
+    }
+  }
+
+  function confirmDeleteEvent() {
+    const doDelete = async () => {
+      setActionLoading(true);
+      try {
+        await eventsApi.delete(eventId);
+        onBack();
+      } catch (err: any) {
+        Alert.alert('Error', err.response?.data?.error || 'Could not delete event');
+      } finally {
+        setActionLoading(false);
+      }
+    };
+
+    if (Platform.OS === 'web') {
+      if (typeof window !== 'undefined' && window.confirm(`Delete "${event?.title}"? This cannot be undone.`)) {
+        doDelete();
+      }
+      return;
+    }
+
+    Alert.alert(
+      tournament ? 'Delete Tournament' : 'Delete Event',
+      `Are you sure you want to delete "${event?.title}"? This cannot be undone.`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        { text: 'Delete', style: 'destructive', onPress: doDelete },
+      ]
+    );
   }
 
   async function toggleWishlist() {
@@ -239,9 +332,21 @@ export function EventDetailScreen({ eventId, onBack, onRequireAuth, onCommunityP
           <TouchableOpacity onPress={onBack} style={styles.back}>
             <Text style={styles.backText}>←</Text>
           </TouchableOpacity>
-          <TouchableOpacity onPress={toggleWishlist} style={styles.wishlistButton}>
-            <Ionicons name={isWishlisted ? 'heart' : 'heart-outline'} size={20} color={isWishlisted ? colors.primary : '#fff'} />
-          </TouchableOpacity>
+          <View style={styles.heroRightActions}>
+            {isHost ? (
+              <>
+                <TouchableOpacity onPress={openEditEventModal} style={styles.heroIconBtn}>
+                  <Ionicons name="create-outline" size={19} color="#fff" />
+                </TouchableOpacity>
+                <TouchableOpacity onPress={confirmDeleteEvent} style={[styles.heroIconBtn, styles.heroDeleteBtn]}>
+                  <Ionicons name="trash-outline" size={18} color="#fff" />
+                </TouchableOpacity>
+              </>
+            ) : null}
+            <TouchableOpacity onPress={toggleWishlist} style={styles.heroIconBtn}>
+              <Ionicons name={isWishlisted ? 'heart' : 'heart-outline'} size={20} color={isWishlisted ? colors.primary : '#fff'} />
+            </TouchableOpacity>
+          </View>
           {day && month ? (
             <View style={styles.dateBadge}>
               <Text style={styles.dateMonth}>{month}</Text>
@@ -305,10 +410,20 @@ export function EventDetailScreen({ eventId, onBack, onRequireAuth, onCommunityP
 
             <View style={styles.metaItem}>
               <Text style={styles.metaIcon}>📍</Text>
-              <View>
+              <View style={{ flex: 1 }}>
                 <Text style={styles.metaLabel}>Location</Text>
                 <Text style={styles.metaValue}>{event.location || 'To be announced'}</Text>
               </View>
+              {event.location || (event.latitude && event.longitude) ? (
+                <TouchableOpacity
+                  style={styles.goButton}
+                  onPress={openDirections}
+                  activeOpacity={0.85}
+                >
+                  <Ionicons name="navigate" size={14} color="#FFFFFF" />
+                  <Text style={styles.goButtonText}>Go</Text>
+                </TouchableOpacity>
+              ) : null}
             </View>
           </View>
 
@@ -337,7 +452,7 @@ export function EventDetailScreen({ eventId, onBack, onRequireAuth, onCommunityP
                   <View style={[styles.capacityFill, { width: `${Math.min(booked / capacity, 1) * 100}%` }]} />
                 </View>
               ) : null}
-              {registrations.length > 0 ? (
+              {registrations.length > 0 || (tournament?.entries?.length || 0) > 0 ? (
                 <View style={styles.attendeePreview}>
                   <View style={styles.attendeeAvatars}>
                     {registrations.slice(0, 3).map((registration: any, index: number) => (
@@ -347,7 +462,9 @@ export function EventDetailScreen({ eventId, onBack, onRequireAuth, onCommunityP
                     ))}
                   </View>
                   <TouchableOpacity onPress={() => onMembersPress(eventId)}>
-                    <Text style={styles.seeMembers}>See all members</Text>
+                    <Text style={styles.seeMembers}>
+                      {tournament ? `See all entries (${tournament.entries?.length || 0})` : 'See all members'}
+                    </Text>
                   </TouchableOpacity>
                 </View>
               ) : null}
@@ -465,24 +582,30 @@ export function EventDetailScreen({ eventId, onBack, onRequireAuth, onCommunityP
             </TouchableOpacity>
           </View>
 
+          {!isPast &&
+          ((tournament && tournament.myEntry && tournament.status === 'REGISTRATION_OPEN') ||
+            (!tournament && event.isRegistered)) ? (
+            <View style={styles.withdrawInlineWrap}>
+              <Button
+                title="Withdraw Entry"
+                variant="outline"
+                onPress={() => setWithdrawModalVisible(true)}
+                loading={actionLoading}
+              />
+            </View>
+          ) : null}
+
           <View style={styles.bottom} />
         </View>
       </ScrollView>
 
-      {!isPast ? (
+      {!isPast &&
+      !((tournament && tournament.myEntry && tournament.status === 'REGISTRATION_OPEN') ||
+        (!tournament && event.isRegistered)) ? (
         <View style={styles.footer}>
           {tournament ? (
             tournament.myEntry ? (
-              tournament.status === 'REGISTRATION_OPEN' ? (
-                <Button
-                  title="Withdraw Entry"
-                  variant="outline"
-                  onPress={() => setWithdrawModalVisible(true)}
-                  loading={actionLoading}
-                />
-              ) : (
-                <Button title={`Registered: ${tournament.myEntry.name}`} disabled onPress={() => {}} />
-              )
+              <Button title={`Registered: ${tournament.myEntry.name}`} disabled onPress={() => {}} />
             ) : tournament.status !== 'REGISTRATION_OPEN' ? (
               <Button title="Registration Closed" disabled onPress={() => {}} />
             ) : (tournament.entries?.length || 0) >= tournament.maxEntries ? (
@@ -494,13 +617,6 @@ export function EventDetailScreen({ eventId, onBack, onRequireAuth, onCommunityP
                 loading={actionLoading}
               />
             )
-          ) : event.isRegistered ? (
-            <Button
-              title="Withdraw Entry"
-              variant="outline"
-              onPress={() => setWithdrawModalVisible(true)}
-              loading={actionLoading}
-            />
           ) : isFull ? (
             <Button title="Sold Out" disabled onPress={() => {}} />
           ) : (
@@ -508,6 +624,66 @@ export function EventDetailScreen({ eventId, onBack, onRequireAuth, onCommunityP
           )}
         </View>
       ) : null}
+
+      <Modal
+        visible={editModalVisible}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setEditModalVisible(false)}
+      >
+        <View style={styles.editBackdrop}>
+          <View style={styles.editCard}>
+            <Text style={styles.editTitle}>
+              {tournament ? 'Edit Tournament' : 'Edit Event'}
+            </Text>
+            <Text style={styles.editLabel}>Title *</Text>
+            <TextInput
+              style={styles.editInput}
+              value={editTitle}
+              onChangeText={setEditTitle}
+              placeholder="Event title"
+              placeholderTextColor={colors.textMuted}
+            />
+            <Text style={styles.editLabel}>Location</Text>
+            <TextInput
+              style={styles.editInput}
+              value={editLocation}
+              onChangeText={setEditLocation}
+              placeholder="Venue or address"
+              placeholderTextColor={colors.textMuted}
+            />
+            <Text style={styles.editLabel}>Max Participants</Text>
+            <TextInput
+              style={styles.editInput}
+              value={editMaxAttendees}
+              onChangeText={setEditMaxAttendees}
+              placeholder="e.g. 32"
+              placeholderTextColor={colors.textMuted}
+              keyboardType="number-pad"
+            />
+            <Text style={styles.editLabel}>Description</Text>
+            <TextInput
+              style={[styles.editInput, { height: 84, textAlignVertical: 'top', paddingTop: 10 }]}
+              value={editDescription}
+              onChangeText={setEditDescription}
+              placeholder="About this event..."
+              placeholderTextColor={colors.textMuted}
+              multiline
+            />
+            <View style={styles.editActions}>
+              <TouchableOpacity
+                style={styles.editCancelBtn}
+                onPress={() => setEditModalVisible(false)}
+              >
+                <Text style={styles.editCancelText}>Cancel</Text>
+              </TouchableOpacity>
+              <View style={{ flex: 1 }}>
+                <Button title="Save Changes" onPress={saveEventEdits} loading={savingEdit} />
+              </View>
+            </View>
+          </View>
+        </View>
+      </Modal>
 
       <WithdrawModal
         visible={withdrawModalVisible}
@@ -897,5 +1073,90 @@ const styles = StyleSheet.create({
     backgroundColor: colors.surface,
     borderTopWidth: 1,
     borderTopColor: colors.border,
+  },
+  heroRightActions: {
+    position: 'absolute',
+    top: 48,
+    right: spacing.page,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  heroIconBtn: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    backgroundColor: 'rgba(0,0,0,0.45)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  heroDeleteBtn: {
+    backgroundColor: 'rgba(220,38,38,0.85)',
+  },
+  goButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 999,
+    backgroundColor: colors.primary,
+    marginLeft: 8,
+  },
+  goButtonText: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: '#FFFFFF',
+  },
+  withdrawInlineWrap: {
+    marginTop: spacing.lg,
+  },
+  editBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(15, 23, 42, 0.55)',
+    justifyContent: 'center',
+    padding: spacing.page,
+  },
+  editCard: {
+    backgroundColor: colors.surface,
+    borderRadius: 20,
+    padding: 20,
+  },
+  editTitle: {
+    ...typography.h3,
+    color: colors.text,
+    marginBottom: 12,
+  },
+  editLabel: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: colors.textLight,
+    marginBottom: 4,
+    marginTop: 10,
+  },
+  editInput: {
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    height: 44,
+    fontSize: 14,
+    color: colors.text,
+    backgroundColor: colors.background,
+  },
+  editActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    marginTop: 18,
+  },
+  editCancelBtn: {
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+  },
+  editCancelText: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: colors.textLight,
   },
 });

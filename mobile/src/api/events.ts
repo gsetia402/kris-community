@@ -29,6 +29,9 @@ export const eventsApi = {
     api.get(`/events/communities/${communityId}/events`, { params }),
   create: (communityId: string, data: CreateEventInput) =>
     api.post(`/events/communities/${communityId}/events`, data),
+  update: (id: string, data: Partial<CreateEventInput>) =>
+    api.patch(`/events/${id}`, data),
+  delete: (id: string) => api.delete(`/events/${id}`),
   register: (id: string) => api.post(`/events/${id}/register`),
   cancel: (id: string, reason?: string) =>
     api.delete(`/events/${id}/register`, { data: reason ? { reason } : undefined }),

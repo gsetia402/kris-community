@@ -1,5 +1,6 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Alert, TextInput, Image } from 'react-native';
+import { useFocusEffect } from '@react-navigation/native';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAuth } from '../context/AuthContext';
@@ -59,8 +60,23 @@ export function ProfileScreen({
     loadStats();
   }, [user]);
 
+  useFocusEffect(
+    useCallback(() => {
+      loadStats();
+    }, [])
+  );
+
   async function loadStats() {
     try {
+      const { data } = await authApi.getMe();
+      if (data?.user?.stats) {
+        setStats({
+          communities: data.user.stats.communities ?? 0,
+          events: data.user.stats.events ?? 0,
+          connections: data.user.stats.connections ?? 0,
+        });
+        return;
+      }
       const [cRes, eRes] = await Promise.all([
         communitiesApi.list({ limit: '100' }),
         eventsApi.list({ limit: '100' }),
@@ -76,6 +92,8 @@ export function ProfileScreen({
         events: myEvents.length,
         connections,
       });
+    } catch {
+      // keep existing stats on transient error
     } finally {
       setLoadingStats(false);
     }

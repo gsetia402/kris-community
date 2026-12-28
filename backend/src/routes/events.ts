@@ -315,6 +315,81 @@ router.post(
   })
 );
 
+router.patch(
+  '/:id',
+  authenticate,
+  asyncHandler(async (req: AuthRequest, res) => {
+    const id = paramId(req, 'id');
+    const userId = req.userId!;
+    const existing = await prisma.event.findUnique({
+      where: { id },
+      select: { id: true, communityId: true, createdById: true },
+    });
+    if (!existing) {
+      res.status(404).json({ error: 'Event not found' });
+      return;
+    }
+
+    const membership = await prisma.membership.findUnique({
+      where: { userId_communityId: { userId, communityId: existing.communityId } },
+      select: { role: true },
+    });
+    const isHost = existing.createdById === userId || membership?.role === 'OWNER';
+    if (!isHost) {
+      res.status(403).json({ error: 'Only the event host or community owner can edit this event' });
+      return;
+    }
+
+    const body = createEventSchema.partial().parse(req.body || {});
+    const updated = await prisma.event.update({
+      where: { id },
+      data: {
+        ...(body.title !== undefined ? { title: body.title.trim() } : {}),
+        ...(body.description !== undefined ? { description: body.description } : {}),
+        ...(body.coverImageUrl !== undefined ? { coverImageUrl: body.coverImageUrl } : {}),
+        ...(body.location !== undefined ? { location: body.location } : {}),
+        ...(body.destination !== undefined ? { destination: body.destination } : {}),
+        ...(body.maxAttendees !== undefined ? { maxAttendees: body.maxAttendees } : {}),
+        ...(body.startTime !== undefined ? { startTime: new Date(body.startTime) } : {}),
+        ...(body.endTime !== undefined ? { endTime: new Date(body.endTime) } : {}),
+        ...(body.status !== undefined ? { status: body.status } : {}),
+      },
+    });
+
+    res.json({ event: updated });
+  })
+);
+
+router.delete(
+  '/:id',
+  authenticate,
+  asyncHandler(async (req: AuthRequest, res) => {
+    const id = paramId(req, 'id');
+    const userId = req.userId!;
+    const existing = await prisma.event.findUnique({
+      where: { id },
+      select: { id: true, communityId: true, createdById: true },
+    });
+    if (!existing) {
+      res.status(404).json({ error: 'Event not found' });
+      return;
+    }
+
+    const membership = await prisma.membership.findUnique({
+      where: { userId_communityId: { userId, communityId: existing.communityId } },
+      select: { role: true },
+    });
+    const isHost = existing.createdById === userId || membership?.role === 'OWNER';
+    if (!isHost) {
+      res.status(403).json({ error: 'Only the event host or community owner can delete this event' });
+      return;
+    }
+
+    await prisma.event.delete({ where: { id } });
+    res.status(204).send();
+  })
+);
+
 router.post(
   '/:id/register',
   authenticate,
@@ -324,7 +399,10 @@ router.post(
 
     const event = await prisma.event.findUnique({
       where: { id },
-      include: { _count: { select: { registrations: true } } },
+      include: {
+        community: { select: { membershipType: true, joinType: true } },
+        _count: { select: { registrations: { where: { status: 'REGISTERED' } } } },
+      },
     });
     if (!event) {
       res.status(404).json({ error: 'Event not found' });
@@ -336,8 +414,21 @@ router.post(
       select: { status: true },
     });
     if (!membership || membership.status !== 'JOINED') {
-      res.status(403).json({ error: 'Join the community before registering for this event' });
-      return;
+      if (event.community?.membershipType === 'FREE') {
+        await prisma.membership.upsert({
+          where: { userId_communityId: { userId, communityId: event.communityId } },
+          update: { status: 'JOINED' },
+          create: {
+            userId,
+            communityId: event.communityId,
+            role: 'MEMBER',
+            status: 'JOINED',
+          },
+        });
+      } else {
+        res.status(403).json({ error: 'Join the community before registering for this event' });
+        return;
+      }
     }
 
     if (event.maxAttendees && event._count.registrations >= event.maxAttendees) {

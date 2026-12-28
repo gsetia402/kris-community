@@ -19,7 +19,7 @@ const tournamentFullInclude = {
     },
   },
   entries: {
-    include: { captain: { select: publicUserSelect } },
+    include: { captain: { select: { ...publicUserSelect, phone: true } } },
     orderBy: [{ seed: 'asc' as const }, { createdAt: 'asc' as const }],
   },
   matches: {
@@ -118,8 +118,17 @@ async function buildTournamentResponse(tournamentId: string, userId?: string) {
     : null;
   const standings = computeStandings(tournament.entries, tournament.matches);
 
+  const safeEntries = isOrganizer
+    ? tournament.entries
+    : tournament.entries.map((e) => ({
+        ...e,
+        guestPhone: null,
+        captain: e.captain ? { ...e.captain, phone: null } : e.captain,
+      }));
+
   return {
     ...tournament,
+    entries: safeEntries,
     winnerEntry,
     standings,
     myEntry,
@@ -171,7 +180,13 @@ router.post(
     const tournament = await prisma.tournament.findUnique({
       where: { id },
       include: {
-        event: { select: { id: true, communityId: true } },
+        event: {
+          select: {
+            id: true,
+            communityId: true,
+            community: { select: { membershipType: true, joinType: true } },
+          },
+        },
         _count: { select: { entries: true } },
       },
     });
@@ -197,8 +212,21 @@ router.post(
         select: { status: true },
       });
       if (!membership || membership.status !== 'JOINED') {
-        res.status(403).json({ error: 'Join the community before registering for this tournament' });
-        return;
+        if (tournament.event.community?.membershipType === 'FREE') {
+          await prisma.membership.upsert({
+            where: { userId_communityId: { userId, communityId: tournament.event.communityId } },
+            update: { status: 'JOINED' },
+            create: {
+              userId,
+              communityId: tournament.event.communityId,
+              role: 'MEMBER',
+              status: 'JOINED',
+            },
+          });
+        } else {
+          res.status(403).json({ error: 'Join the community before registering for this tournament' });
+          return;
+        }
       }
     }
 

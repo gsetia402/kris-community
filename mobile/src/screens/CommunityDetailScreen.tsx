@@ -10,6 +10,8 @@ import {
   Image,
   Platform,
   Share,
+  Modal,
+  TextInput,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -59,6 +61,12 @@ export function CommunityDetailScreen({
   const [activeTab, setActiveTab] = useState<TabKey>('About');
   const [uploading, setUploading] = useState(false);
   const [isWishlisted, setIsWishlisted] = useState(false);
+  const [editModalVisible, setEditModalVisible] = useState(false);
+  const [editName, setEditName] = useState('');
+  const [editCity, setEditCity] = useState('');
+  const [editDescription, setEditDescription] = useState('');
+  const [editGuidelines, setEditGuidelines] = useState('');
+  const [savingEdit, setSavingEdit] = useState(false);
 
   useEffect(() => {
     load();
@@ -175,8 +183,70 @@ export function CommunityDetailScreen({
   const membership = community.membership;
   const isMember = membership?.status === 'JOINED';
   const isPending = membership?.status === 'PENDING';
+  const isOwner =
+    membership?.role === 'OWNER' || (Boolean(user?.id) && community.ownerId === user?.id);
   const isOwnerOrOrganizer =
-    membership?.role === 'OWNER' || membership?.role === 'ORGANIZER';
+    isOwner || membership?.role === 'ORGANIZER';
+
+  function openEditCommunityModal() {
+    setEditName(community.name || '');
+    setEditCity(community.city || '');
+    setEditDescription(community.description || '');
+    setEditGuidelines(community.guidelines || '');
+    setEditModalVisible(true);
+  }
+
+  async function saveCommunityEdits() {
+    if (!editName.trim()) {
+      Alert.alert('Required', 'Community name cannot be empty.');
+      return;
+    }
+    setSavingEdit(true);
+    try {
+      await communitiesApi.update(communityId, {
+        name: editName.trim(),
+        city: editCity.trim() || undefined,
+        description: editDescription.trim() || undefined,
+        guidelines: editGuidelines.trim() || undefined,
+      });
+      setEditModalVisible(false);
+      await load();
+    } catch (err: any) {
+      Alert.alert('Error', err.response?.data?.error || 'Could not update community');
+    } finally {
+      setSavingEdit(false);
+    }
+  }
+
+  function confirmDeleteCommunity() {
+    const doDelete = async () => {
+      setActionLoading(true);
+      try {
+        await communitiesApi.delete(communityId);
+        onBack();
+      } catch (err: any) {
+        Alert.alert('Error', err.response?.data?.error || 'Could not delete community');
+      } finally {
+        setActionLoading(false);
+      }
+    };
+
+    if (Platform.OS === 'web') {
+      if (typeof window !== 'undefined' && window.confirm(`Delete "${community.name}"? This cannot be undone.`)) {
+        doDelete();
+      }
+      return;
+    }
+
+    Alert.alert(
+      'Delete Community',
+      `Are you sure you want to delete "${community.name}"? All events and memberships will be removed.`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        { text: 'Delete', style: 'destructive', onPress: doDelete },
+      ]
+    );
+  }
 
   const now = Date.now();
   const getTime = (e: any) => (e.startTime ? new Date(e.startTime).getTime() : 0);
@@ -288,6 +358,20 @@ export function CommunityDetailScreen({
               <Ionicons name="arrow-back" size={20} color="#FFFFFF" />
             </TouchableOpacity>
             <View style={styles.topBarRight}>
+              {isOwner ? (
+                <>
+                  <TouchableOpacity onPress={openEditCommunityModal} style={styles.circleBtn} activeOpacity={0.85}>
+                    <Ionicons name="create-outline" size={19} color="#FFFFFF" />
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    onPress={confirmDeleteCommunity}
+                    style={[styles.circleBtn, styles.deleteCircleBtn]}
+                    activeOpacity={0.85}
+                  >
+                    <Ionicons name="trash-outline" size={18} color="#FFFFFF" />
+                  </TouchableOpacity>
+                </>
+              ) : null}
               <TouchableOpacity onPress={toggleWishlist} style={styles.circleBtn} activeOpacity={0.85}>
                 <Ionicons
                   name={isWishlisted ? 'heart' : 'heart-outline'}
@@ -518,9 +602,11 @@ export function CommunityDetailScreen({
                   <View style={styles.card}>
                     <View style={styles.sectionHeader}>
                       <Text style={styles.cardTitle}>Members ({memberCount})</Text>
-                      <TouchableOpacity onPress={() => onMembersPress(communityId)}>
-                        <Text style={styles.sectionLink}>View directory</Text>
-                      </TouchableOpacity>
+                      {isOwnerOrOrganizer ? (
+                        <TouchableOpacity onPress={() => onMembersPress(communityId)}>
+                          <Text style={styles.sectionLink}>View directory</Text>
+                        </TouchableOpacity>
+                      ) : null}
                     </View>
                     {members.slice(0, 8).map((entry: any) => {
                       const m = entry.user || entry;
@@ -634,6 +720,63 @@ export function CommunityDetailScreen({
           />
         )}
       </View>
+      <Modal
+        visible={editModalVisible}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setEditModalVisible(false)}
+      >
+        <View style={styles.editBackdrop}>
+          <View style={styles.editCard}>
+            <Text style={styles.editTitle}>Edit Community</Text>
+            <Text style={styles.editLabel}>Community Name *</Text>
+            <TextInput
+              style={styles.editInput}
+              value={editName}
+              onChangeText={setEditName}
+              placeholder="Community name"
+              placeholderTextColor={colors.textMuted}
+            />
+            <Text style={styles.editLabel}>City</Text>
+            <TextInput
+              style={styles.editInput}
+              value={editCity}
+              onChangeText={setEditCity}
+              placeholder="City"
+              placeholderTextColor={colors.textMuted}
+            />
+            <Text style={styles.editLabel}>Description</Text>
+            <TextInput
+              style={[styles.editInput, { height: 80, textAlignVertical: 'top', paddingTop: 10 }]}
+              value={editDescription}
+              onChangeText={setEditDescription}
+              placeholder="About this community..."
+              placeholderTextColor={colors.textMuted}
+              multiline
+            />
+            <Text style={styles.editLabel}>Guidelines</Text>
+            <TextInput
+              style={[styles.editInput, { height: 68, textAlignVertical: 'top', paddingTop: 10 }]}
+              value={editGuidelines}
+              onChangeText={setEditGuidelines}
+              placeholder="Community guidelines (optional)"
+              placeholderTextColor={colors.textMuted}
+              multiline
+            />
+            <View style={styles.editActions}>
+              <TouchableOpacity
+                style={styles.editCancelBtn}
+                onPress={() => setEditModalVisible(false)}
+              >
+                <Text style={styles.editCancelText}>Cancel</Text>
+              </TouchableOpacity>
+              <View style={{ flex: 1 }}>
+                <Button title="Save Changes" onPress={saveCommunityEdits} loading={savingEdit} />
+              </View>
+            </View>
+          </View>
+        </View>
+      </Modal>
     </View>
   );
 }
@@ -1182,5 +1325,56 @@ const styles = StyleSheet.create({
     fontSize: 14,
     fontWeight: '700',
     color: colors.success,
+  },
+  deleteCircleBtn: {
+    backgroundColor: 'rgba(220, 38, 38, 0.85)',
+  },
+  editBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(15, 23, 42, 0.55)',
+    justifyContent: 'center',
+    padding: spacing.page,
+  },
+  editCard: {
+    backgroundColor: colors.surface,
+    borderRadius: 20,
+    padding: 20,
+  },
+  editTitle: {
+    ...typography.h3,
+    color: colors.text,
+    marginBottom: 10,
+  },
+  editLabel: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: colors.textLight,
+    marginBottom: 4,
+    marginTop: 10,
+  },
+  editInput: {
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    height: 44,
+    fontSize: 14,
+    color: colors.text,
+    backgroundColor: colors.background,
+  },
+  editActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    marginTop: 18,
+  },
+  editCancelBtn: {
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+  },
+  editCancelText: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: colors.textLight,
   },
 });

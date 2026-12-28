@@ -12,8 +12,9 @@ router.use(authenticate);
 router.get(
   '/me',
   asyncHandler(async (req: AuthRequest, res) => {
+    const userId = req.userId!;
     const user = await prisma.user.findUnique({
-      where: { id: req.userId },
+      where: { id: userId },
       include: {
         interests: { include: { tag: { include: { category: true } } } },
         _count: {
@@ -31,8 +32,69 @@ router.get(
       return;
     }
 
+    const [joinedMemberships, ownedCommunities, registeredEvents, tournamentEntries, createdEvents] =
+      await Promise.all([
+        prisma.membership.findMany({
+          where: { userId, status: 'JOINED' },
+          select: { communityId: true },
+        }),
+        prisma.community.findMany({
+          where: { ownerId: userId },
+          select: { id: true },
+        }),
+        prisma.eventRegistration.findMany({
+          where: { userId, status: 'REGISTERED' },
+          select: { eventId: true },
+        }),
+        prisma.tournamentEntry.findMany({
+          where: { captainId: userId, isGuestEntry: false },
+          select: { tournament: { select: { eventId: true } } },
+        }),
+        prisma.event.findMany({
+          where: { createdById: userId },
+          select: { id: true },
+        }),
+      ]);
+
+    const communityIds = Array.from(
+      new Set([
+        ...joinedMemberships.map((m) => m.communityId),
+        ...ownedCommunities.map((c) => c.id),
+      ])
+    );
+
+    const eventIds = new Set<string>([
+      ...registeredEvents.map((r) => r.eventId),
+      ...tournamentEntries.map((t) => t.tournament.eventId),
+      ...createdEvents.map((e) => e.id),
+    ]);
+
+    let connectionsCount = 0;
+    if (communityIds.length > 0) {
+      const fellowMembers = await prisma.membership.findMany({
+        where: {
+          communityId: { in: communityIds },
+          status: 'JOINED',
+          userId: { not: userId },
+        },
+        select: { userId: true },
+        distinct: ['userId'],
+      });
+      connectionsCount = fellowMembers.length;
+    }
+
     const token = createToken({ userId: user.id, email: user.email });
-    res.json({ user: omitPassword(user), token });
+    res.json({
+      user: {
+        ...omitPassword(user),
+        stats: {
+          communities: communityIds.length,
+          events: eventIds.size,
+          connections: connectionsCount,
+        },
+      },
+      token,
+    });
   })
 );
 
