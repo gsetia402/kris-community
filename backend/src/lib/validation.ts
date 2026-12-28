@@ -52,6 +52,7 @@ export const tournamentConfigSchema = z.object({
   sport: z.string().min(1).max(60),
   format: z.enum(['KNOCKOUT', 'ROUND_ROBIN']).default('KNOCKOUT'),
   entryType: z.enum(['SINGLES', 'DOUBLES', 'TEAM']).default('SINGLES'),
+  categories: z.array(z.enum(['SINGLES', 'DOUBLES', 'MIXED_DOUBLES', 'TEAM'])).optional(),
   teamSize: z.number().int().min(1).max(30).optional(),
   maxEntries: z.number().int().min(2).max(128).default(16),
   prizePool: z.string().max(200).optional(),
@@ -59,9 +60,12 @@ export const tournamentConfigSchema = z.object({
 });
 
 export const tournamentEntrySchema = z.object({
-  name: z.string().min(1).max(100).optional(),
+  name: z.string().min(1, 'Team or player name is required').max(100),
+  category: z.enum(['SINGLES', 'DOUBLES', 'MIXED_DOUBLES', 'TEAM']).optional(),
   partnerName: z.string().max(100).optional(),
   members: z.array(z.string().min(1).max(100)).max(30).optional(),
+  isGuestEntry: z.boolean().optional(),
+  guestPhone: z.string().max(30).optional(),
 });
 
 export const recordMatchResultSchema = z.object({

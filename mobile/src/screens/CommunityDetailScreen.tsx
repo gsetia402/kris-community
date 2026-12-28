@@ -179,9 +179,14 @@ export function CommunityDetailScreen({
     membership?.role === 'OWNER' || membership?.role === 'ORGANIZER';
 
   const now = Date.now();
-  const upcomingEvents = events.filter(
-    (e) => !e.startTime || new Date(e.startTime).getTime() >= now
-  );
+  const getTime = (e: any) => (e.startTime ? new Date(e.startTime).getTime() : 0);
+  const upcomingEvents = events
+    .filter((e) => !e.startTime || new Date(e.startTime).getTime() >= now)
+    .sort((a, b) => getTime(b) - getTime(a));
+  const pastEvents = events
+    .filter((e) => e.startTime && new Date(e.startTime).getTime() < now)
+    .sort((a, b) => getTime(b) - getTime(a));
+  const orderedEvents = [...upcomingEvents, ...pastEvents];
   const memberCount = community._count?.memberships ?? members.length ?? 0;
   const accessLabel =
     community.membershipType === 'PAID' && community.membershipFee
@@ -191,6 +196,7 @@ export function CommunityDetailScreen({
 
   function renderEventCard(e: any) {
     const start = e.startTime ? new Date(e.startTime) : null;
+    const isPastEvent = Boolean(start && start.getTime() < now);
     const month = start ? start.toLocaleString('default', { month: 'short' }).toUpperCase() : 'TBA';
     const day = start ? String(start.getDate()) : '--';
     const timeStr = start
@@ -201,20 +207,24 @@ export function CommunityDetailScreen({
     return (
       <TouchableOpacity
         key={e.id}
-        style={styles.eventCard}
+        style={[styles.eventCard, isPastEvent && styles.eventCardPast]}
         activeOpacity={0.88}
         onPress={() => onEventPress(e.id)}
       >
-        <View style={styles.eventDateBox}>
-          <Text style={styles.eventDateMonth}>{month}</Text>
-          <Text style={styles.eventDateDay}>{day}</Text>
+        <View style={[styles.eventDateBox, isPastEvent && styles.eventDateBoxPast]}>
+          <Text style={[styles.eventDateMonth, isPastEvent && styles.eventDateTextPast]}>{month}</Text>
+          <Text style={[styles.eventDateDay, isPastEvent && styles.eventDateTextPast]}>{day}</Text>
         </View>
         <View style={styles.eventBody}>
           <View style={styles.eventTopRow}>
             <Text style={styles.eventTitle} numberOfLines={1}>
               {e.title}
             </Text>
-            {e.tournament ? (
+            {isPastEvent ? (
+              <View style={styles.pastPill}>
+                <Text style={styles.pastPillText}>Past</Text>
+              </View>
+            ) : e.tournament ? (
               <View style={styles.tournamentPill}>
                 <Text style={styles.tournamentPillText}>🏆</Text>
               </View>
@@ -472,8 +482,8 @@ export function CommunityDetailScreen({
                 />
               ) : (
                 <>
-                  {events.map(renderEventCard)}
-                  {events.length > 5 ? (
+                  {orderedEvents.map(renderEventCard)}
+                  {orderedEvents.length > 5 ? (
                     <TouchableOpacity
                       style={styles.outlineLinkBtn}
                       onPress={() => onEventsPress(communityId)}
@@ -896,6 +906,9 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: colors.border,
   },
+  eventCardPast: {
+    opacity: 0.55,
+  },
   eventDateBox: {
     width: 52,
     height: 56,
@@ -903,6 +916,23 @@ const styles = StyleSheet.create({
     backgroundColor: colors.primaryLight,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  eventDateBoxPast: {
+    backgroundColor: '#E2E8F0',
+  },
+  eventDateTextPast: {
+    color: '#64748B',
+  },
+  pastPill: {
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: 999,
+    backgroundColor: '#E2E8F0',
+  },
+  pastPillText: {
+    fontSize: 10,
+    fontWeight: '700',
+    color: '#475569',
   },
   eventDateMonth: {
     fontSize: 10,

@@ -5,7 +5,7 @@ import { useAuth } from '../context/AuthContext';
 import { eventsApi } from '../api/events';
 import { communitiesApi } from '../api/communities';
 import { wishlistApi } from '../api/wishlist';
-import { tournamentsApi } from '../api/tournaments';
+import { tournamentsApi, RegisterTournamentEntryInput } from '../api/tournaments';
 import { Button } from '../components/Button';
 import { TagChip } from '../components/TagChip';
 import { Loading } from '../components/Loading';
@@ -28,6 +28,7 @@ export function EventDetailScreen({ eventId, onBack, onRequireAuth, onCommunityP
   const [event, setEvent] = useState<any>(null);
   const [tournament, setTournament] = useState<any>(null);
   const [registerModalVisible, setRegisterModalVisible] = useState(false);
+  const [guestRegisterMode, setGuestRegisterMode] = useState(false);
   const [withdrawModalVisible, setWithdrawModalVisible] = useState(false);
   const [coHostBusyId, setCoHostBusyId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -146,16 +147,17 @@ export function EventDetailScreen({ eventId, onBack, onRequireAuth, onCommunityP
     }
   }
 
-  async function submitTournamentEntry(payload: { name?: string; partnerName?: string; members?: string[] }) {
+  async function submitTournamentEntry(payload: RegisterTournamentEntryInput) {
     if (!tournament) return;
     setActionLoading(true);
     try {
-      if (!event.community?.membership) {
+      if (!payload.isGuestEntry && !event.community?.membership) {
         await communitiesApi.join(event.community.id);
       }
       const { data } = await tournamentsApi.registerEntry(tournament.id, payload);
       setTournament(data.tournament);
       setRegisterModalVisible(false);
+      setGuestRegisterMode(false);
       await load();
     } catch (err: any) {
       Alert.alert('Error', err.response?.data?.error || 'Could not register for tournament');
@@ -170,11 +172,18 @@ export function EventDetailScreen({ eventId, onBack, onRequireAuth, onCommunityP
       return;
     }
     if (!tournament) return;
-    if (tournament.entryType === 'SINGLES') {
-      submitTournamentEntry({});
-    } else {
-      setRegisterModalVisible(true);
+    setGuestRegisterMode(false);
+    setRegisterModalVisible(true);
+  }
+
+  function handleGuestTournamentRegister() {
+    if (!user) {
+      onRequireAuth?.();
+      return;
     }
+    if (!tournament) return;
+    setGuestRegisterMode(true);
+    setRegisterModalVisible(true);
   }
 
   async function handleTournamentWithdraw(reason: string) {
@@ -267,7 +276,12 @@ export function EventDetailScreen({ eventId, onBack, onRequireAuth, onCommunityP
               tournament={tournament}
               onUpdated={setTournament}
               registerModalVisible={registerModalVisible}
-              onCloseRegisterModal={() => setRegisterModalVisible(false)}
+              isGuestRegistration={guestRegisterMode}
+              onOpenGuestRegisterModal={canManageEvent ? handleGuestTournamentRegister : undefined}
+              onCloseRegisterModal={() => {
+                setRegisterModalVisible(false);
+                setGuestRegisterMode(false);
+              }}
               onSubmitRegistration={submitTournamentEntry}
               registerLoading={actionLoading}
             />

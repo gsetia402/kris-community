@@ -256,6 +256,7 @@ model Tournament {
   sport         String
   format        TournamentFormat    @default(KNOCKOUT)
   entryType     TournamentEntryType @default(SINGLES)
+  categories    String[]            @default([])
   teamSize      Int                 @default(1)
   maxEntries    Int                 @default(16)
   prizePool     String?
@@ -275,8 +276,11 @@ model TournamentEntry {
   tournamentId String
   captainId    String
   name         String
+  category     String?
   partnerName  String?
   members      String[] @default([])
+  isGuestEntry Boolean  @default(false)
+  guestPhone   String?
   seed         Int?
   createdAt    DateTime @default(now())
 
@@ -285,8 +289,6 @@ model TournamentEntry {
   matchesAsA TournamentMatch[] @relation("MatchEntryA")
   matchesAsB TournamentMatch[] @relation("MatchEntryB")
   wins       TournamentMatch[] @relation("MatchWinner")
-
-  @@unique([tournamentId, captainId])
 }
 
 model TournamentMatch {

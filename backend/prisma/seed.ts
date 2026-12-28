@@ -550,16 +550,25 @@ async function main() {
       { user: demoUsers[3], name: 'Drop Shot Duo', partnerName: 'Ananya Deshmukh' },
     ];
     for (const item of sampleEntries) {
-      await prisma.tournamentEntry.upsert({
-        where: { tournamentId_captainId: { tournamentId: tournament.id, captainId: item.user.id } },
-        update: { name: item.name, partnerName: item.partnerName },
-        create: {
-          tournamentId: tournament.id,
-          captainId: item.user.id,
-          name: item.name,
-          partnerName: item.partnerName,
-        },
+      const existingEntry = await prisma.tournamentEntry.findFirst({
+        where: { tournamentId: tournament.id, captainId: item.user.id, isGuestEntry: false },
       });
+      if (existingEntry) {
+        await prisma.tournamentEntry.update({
+          where: { id: existingEntry.id },
+          data: { name: item.name, partnerName: item.partnerName, category: 'DOUBLES' },
+        });
+      } else {
+        await prisma.tournamentEntry.create({
+          data: {
+            tournamentId: tournament.id,
+            captainId: item.user.id,
+            name: item.name,
+            category: 'DOUBLES',
+            partnerName: item.partnerName,
+          },
+        });
+      }
       await prisma.eventRegistration.upsert({
         where: { userId_eventId: { userId: item.user.id, eventId: tourneyEvent.id } },
         update: { status: 'REGISTERED' },

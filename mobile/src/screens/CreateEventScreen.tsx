@@ -20,7 +20,8 @@ import { eventsApi } from '../api/events';
 import { communitiesApi } from '../api/communities';
 import { tagsApi } from '../api/tags';
 import { categoriesApi, Category } from '../api/categories';
-import { TournamentEntryType, TournamentFormat } from '../api/tournaments';
+import { TournamentEntryType } from '../api/tournaments';
+import { RACKET_CATEGORIES, TournamentCategory, isTeamOnlySport, formatCategoryLabel } from '../lib/sports';
 import { pickImage, toDataUri } from '../lib/images';
 import { colors, typography, spacing, borderRadius, shadows } from '../theme';
 
@@ -43,8 +44,10 @@ export function CreateEventScreen({ communityId, initialIsTournament = false, on
   const [step, setStep] = useState(0);
   const [isTournament, setIsTournament] = useState(initialIsTournament);
   const [sport, setSport] = useState('Badminton');
-  const [tournamentFormat, setTournamentFormat] = useState<TournamentFormat>('KNOCKOUT');
-  const [entryType, setEntryType] = useState<TournamentEntryType>('SINGLES');
+  const [selectedCategories, setSelectedCategories] = useState<TournamentCategory[]>([
+    'SINGLES',
+    'DOUBLES',
+  ]);
   const [prizePool, setPrizePool] = useState('');
   const [rules, setRules] = useState('');
   const [title, setTitle] = useState('');
@@ -145,6 +148,17 @@ export function CreateEventScreen({ communityId, initialIsTournament = false, on
       const finalEndDay = isMultiDay ? endDate : selectedDay;
       const parsedMax = maxAttendees ? parseInt(maxAttendees, 10) : undefined;
       const isTravelEvent = !isTournament && selectedCategory?.slug === 'travel-adventure';
+      const teamOnly = isTeamOnlySport(sport);
+      const effectiveCategories: TournamentCategory[] = teamOnly
+        ? ['TEAM']
+        : selectedCategories.length > 0
+          ? selectedCategories
+          : ['SINGLES'];
+      const derivedEntryType: TournamentEntryType = teamOnly
+        ? 'TEAM'
+        : effectiveCategories.includes('DOUBLES') || effectiveCategories.includes('MIXED_DOUBLES')
+          ? 'DOUBLES'
+          : 'SINGLES';
       const response = await eventsApi.create(selectedCommunityId, {
         title: title.trim(),
         description: description.trim(),
@@ -162,8 +176,9 @@ export function CreateEventScreen({ communityId, initialIsTournament = false, on
           ? {
               tournament: {
                 sport: sport.trim(),
-                format: tournamentFormat,
-                entryType,
+                format: 'KNOCKOUT',
+                entryType: derivedEntryType,
+                categories: effectiveCategories,
                 maxEntries: parsedMax && parsedMax >= 2 ? parsedMax : 16,
                 prizePool: prizePool.trim() || undefined,
                 rules: rules.trim() || undefined,
@@ -247,36 +262,38 @@ export function CreateEventScreen({ communityId, initialIsTournament = false, on
               </View>
               <Input label="Custom sport" placeholder="e.g. Badminton" value={sport} onChangeText={setSport} />
 
-              <Text style={styles.label}>Format</Text>
-              <View style={styles.feeRow}>
-                <TouchableOpacity
-                  onPress={() => setTournamentFormat('KNOCKOUT')}
-                  style={[styles.feeButton, tournamentFormat === 'KNOCKOUT' && styles.feeButtonActive]}
-                >
-                  <Text style={[styles.feeText, tournamentFormat === 'KNOCKOUT' && styles.feeTextActive]}>Knockout</Text>
-                </TouchableOpacity>
-                <TouchableOpacity
-                  onPress={() => setTournamentFormat('ROUND_ROBIN')}
-                  style={[styles.feeButton, tournamentFormat === 'ROUND_ROBIN' && styles.feeButtonActive]}
-                >
-                  <Text style={[styles.feeText, tournamentFormat === 'ROUND_ROBIN' && styles.feeTextActive]}>Round-Robin</Text>
-                </TouchableOpacity>
-              </View>
-
-              <Text style={styles.label}>Entry type</Text>
-              <View style={styles.feeRow}>
-                {(['SINGLES', 'DOUBLES', 'TEAM'] as TournamentEntryType[]).map((et) => (
-                  <TouchableOpacity
-                    key={et}
-                    onPress={() => setEntryType(et)}
-                    style={[styles.feeButton, entryType === et && styles.feeButtonActive]}
-                  >
-                    <Text style={[styles.feeText, entryType === et && styles.feeTextActive]}>
-                      {et === 'SINGLES' ? 'Singles' : et === 'DOUBLES' ? 'Doubles' : 'Team'}
-                    </Text>
-                  </TouchableOpacity>
-                ))}
-              </View>
+              {isTeamOnlySport(sport) ? (
+                <Text style={styles.multiDayHint}>
+                  Team sport — participants will register with their Team Name.
+                </Text>
+              ) : (
+                <>
+                  <Text style={styles.label}>Entry categories (select one or more)</Text>
+                  <View style={styles.tags}>
+                    {RACKET_CATEGORIES.map((cat) => {
+                      const active = selectedCategories.includes(cat.value);
+                      return (
+                        <TouchableOpacity
+                          key={cat.value}
+                          onPress={() => {
+                            setSelectedCategories((prev) => {
+                              if (prev.includes(cat.value)) {
+                                return prev.length > 1 ? prev.filter((x) => x !== cat.value) : prev;
+                              }
+                              return [...prev, cat.value];
+                            });
+                          }}
+                          style={[styles.tag, active && styles.tagActive]}
+                        >
+                          <Text style={[styles.tagText, active && styles.tagTextActive]}>
+                            {cat.label}
+                          </Text>
+                        </TouchableOpacity>
+                      );
+                    })}
+                  </View>
+                </>
+              )}
             </View>
           ) : null}
           <Text style={styles.label}>Organizing community</Text>
@@ -559,7 +576,10 @@ export function CreateEventScreen({ communityId, initialIsTournament = false, on
           <Text style={styles.reviewTitle}>{title || (isTournament ? 'Your tournament' : 'Your event')}</Text>
           {isTournament ? (
             <Text style={styles.reviewMeta}>
-              🏆 {sport} · {tournamentFormat === 'KNOCKOUT' ? 'Knockout' : 'Round-Robin'} · {entryType}
+              🏆 {sport} ·{' '}
+              {isTeamOnlySport(sport)
+                ? 'Team'
+                : selectedCategories.map(formatCategoryLabel).join(', ')}
               {prizePool ? ` · Prize: ${prizePool}` : ''}
             </Text>
           ) : null}

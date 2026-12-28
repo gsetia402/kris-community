@@ -9,7 +9,13 @@ import {
   View,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { tournamentsApi } from '../api/tournaments';
+import { tournamentsApi, RegisterTournamentEntryInput } from '../api/tournaments';
+import {
+  RACKET_CATEGORIES,
+  TournamentCategory,
+  isTeamOnlySport,
+  formatCategoryLabel,
+} from '../lib/sports';
 import { Avatar } from './Avatar';
 import { Button } from './Button';
 import { colors, typography, spacing, borderRadius, shadows } from '../theme';
@@ -18,8 +24,10 @@ interface TournamentSectionProps {
   tournament: any;
   onUpdated: (tournament: any) => void;
   registerModalVisible: boolean;
+  isGuestRegistration?: boolean;
+  onOpenGuestRegisterModal?: () => void;
   onCloseRegisterModal: () => void;
-  onSubmitRegistration: (payload: { name?: string; partnerName?: string; members?: string[] }) => Promise<void>;
+  onSubmitRegistration: (payload: RegisterTournamentEntryInput) => Promise<void>;
   registerLoading: boolean;
 }
 
@@ -38,6 +46,8 @@ export function TournamentSection({
   tournament,
   onUpdated,
   registerModalVisible,
+  isGuestRegistration = false,
+  onOpenGuestRegisterModal,
   onCloseRegisterModal,
   onSubmitRegistration,
   registerLoading,
@@ -54,10 +64,24 @@ export function TournamentSection({
   const [court, setCourt] = useState('');
   const [winnerEntryId, setWinnerEntryId] = useState<string>('');
 
-  // Doubles / Team registration modal state
+  const teamOnlySport = isTeamOnlySport(tournament.sport);
+  const availableCategories: TournamentCategory[] = useMemo(() => {
+    if (teamOnlySport) return ['TEAM'];
+    const configured: TournamentCategory[] = Array.isArray(tournament.categories)
+      ? tournament.categories.filter((c: string) => c === 'SINGLES' || c === 'DOUBLES' || c === 'MIXED_DOUBLES')
+      : [];
+    if (configured.length > 0) return configured;
+    return ['SINGLES', 'DOUBLES', 'MIXED_DOUBLES'];
+  }, [teamOnlySport, tournament.categories]);
+
+  // Registration modal state
   const [teamName, setTeamName] = useState('');
+  const [selectedCategory, setSelectedCategory] = useState<TournamentCategory>(
+    availableCategories[0] || 'SINGLES'
+  );
   const [partnerName, setPartnerName] = useState('');
-  const [membersText, setMembersText] = useState('');
+  const [guestPhone, setGuestPhone] = useState('');
+  const [formError, setFormError] = useState<string | null>(null);
 
   const entries: any[] = tournament.entries || [];
   const matches: any[] = tournament.matches || [];
@@ -132,18 +156,30 @@ export function TournamentSection({
   }
 
   async function handleModalRegister() {
-    const members = membersText
-      .split(',')
-      .map((s) => s.trim())
-      .filter(Boolean);
+    const trimmedName = teamName.trim();
+    if (!trimmedName) {
+      setFormError(teamOnlySport ? 'Please enter a Team Name.' : 'Please enter a Team / Player Name.');
+      return;
+    }
+    setFormError(null);
+    const activeCat: TournamentCategory = teamOnlySport
+      ? 'TEAM'
+      : availableCategories.includes(selectedCategory)
+        ? selectedCategory
+        : availableCategories[0] || 'SINGLES';
+    const needsPartner = activeCat === 'DOUBLES' || activeCat === 'MIXED_DOUBLES';
+
     await onSubmitRegistration({
-      name: teamName.trim() || undefined,
-      partnerName: partnerName.trim() || undefined,
-      members: members.length ? members : undefined,
+      name: trimmedName,
+      category: activeCat,
+      partnerName: needsPartner && partnerName.trim() ? partnerName.trim() : undefined,
+      isGuestEntry: isGuestRegistration || undefined,
+      guestPhone: isGuestRegistration && guestPhone.trim() ? guestPhone.trim() : undefined,
     });
     setTeamName('');
     setPartnerName('');
-    setMembersText('');
+    setGuestPhone('');
+    setFormError(null);
   }
 
   const statusLabel =
@@ -190,14 +226,11 @@ export function TournamentSection({
         </View>
 
         <View style={styles.chipsRow}>
-          <View style={styles.infoChip}>
-            <Text style={styles.infoChipText}>
-              {tournament.format === 'KNOCKOUT' ? 'Knockout' : 'Round-Robin'}
-            </Text>
-          </View>
-          <View style={styles.infoChip}>
-            <Text style={styles.infoChipText}>{tournament.entryType}</Text>
-          </View>
+          {availableCategories.map((cat) => (
+            <View key={cat} style={styles.infoChip}>
+              <Text style={styles.infoChipText}>{formatCategoryLabel(cat)}</Text>
+            </View>
+          ))}
           {isOrganizer ? (
             <View style={styles.infoChip}>
               <Text style={styles.infoChipText}>
@@ -238,6 +271,14 @@ export function TournamentSection({
         <View style={styles.panel}>
           {isOrganizer && tournament.status === 'REGISTRATION_OPEN' ? (
             <View style={styles.organizerBar}>
+              {onOpenGuestRegisterModal ? (
+                <Button
+                  title="+ Register Guest / Player"
+                  variant="outline"
+                  onPress={onOpenGuestRegisterModal}
+                  style={{ marginBottom: spacing.sm }}
+                />
+              ) : null}
               <Button
                 title={entries.length < 2 ? 'Need at least 2 entries' : 'Generate Fixtures & Start'}
                 onPress={handleGenerateFixtures}
@@ -274,8 +315,12 @@ export function TournamentSection({
                 <View style={styles.entryInfo}>
                   <Text style={styles.entryName}>{entry.name}</Text>
                   <Text style={styles.entrySub}>
-                    Captain: {entry.captain?.name}
+                    {entry.category ? `${formatCategoryLabel(entry.category)} · ` : ''}
+                    {entry.isGuestEntry
+                      ? `Guest (added by ${entry.captain?.name || 'Host'})`
+                      : `Registered by ${entry.captain?.name}`}
                     {entry.partnerName ? ` · Partner: ${entry.partnerName}` : ''}
+                    {entry.guestPhone ? ` · ${entry.guestPhone}` : ''}
                     {entry.members?.length ? ` · ${entry.members.join(', ')}` : ''}
                   </Text>
                 </View>
@@ -515,7 +560,7 @@ export function TournamentSection({
         </View>
       </Modal>
 
-      {/* Doubles / Team Registration Modal */}
+      {/* Registration Modal */}
       <Modal
         visible={registerModalVisible}
         transparent
@@ -525,26 +570,61 @@ export function TournamentSection({
         <View style={styles.modalBackdrop}>
           <View style={styles.modalCard}>
             <Text style={styles.modalTitle}>
-              Register {tournament.entryType === 'DOUBLES' ? 'Doubles Pair' : 'Team'}
+              {isGuestRegistration ? 'Register on Behalf' : 'Register'}
             </Text>
             <Text style={styles.modalSub}>
-              Enter your {tournament.entryType === 'DOUBLES' ? 'team name and partner name' : 'team name and players'}.
+              {isGuestRegistration
+                ? 'Add a player or team entry for someone without the app.'
+                : teamOnlySport
+                  ? `Enter your team name to join this ${tournament.sport} tournament.`
+                  : `Choose your category and enter your name to join this ${tournament.sport} tournament.`}
             </Text>
 
+            {!teamOnlySport ? (
+              <>
+                <Text style={styles.fieldLabel}>Registering for *</Text>
+                <View style={styles.chipsRow}>
+                  {availableCategories.map((cat) => {
+                    const active = selectedCategory === cat;
+                    return (
+                      <TouchableOpacity
+                        key={cat}
+                        style={[styles.winnerPickBtn, active && styles.winnerPickActive]}
+                        onPress={() => setSelectedCategory(cat)}
+                        activeOpacity={0.8}
+                      >
+                        <Text
+                          style={[
+                            styles.winnerPickText,
+                            active && styles.winnerPickTextActive,
+                          ]}
+                        >
+                          {formatCategoryLabel(cat)}
+                        </Text>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </View>
+              </>
+            ) : null}
+
             <Text style={styles.fieldLabel}>
-              {tournament.entryType === 'DOUBLES' ? 'Team name (optional)' : 'Team name'}
+              {teamOnlySport ? 'Team Name *' : 'Team / Player Name *'}
             </Text>
             <TextInput
               style={styles.modalInput}
-              placeholder={tournament.entryType === 'DOUBLES' ? 'e.g. Smash Duo' : 'e.g. Pune Strikers'}
+              placeholder={teamOnlySport ? 'e.g. Pune Strikers' : 'e.g. Smash Duo or Rahul Sharma'}
               placeholderTextColor={colors.textMuted}
               value={teamName}
-              onChangeText={setTeamName}
+              onChangeText={(t) => {
+                setTeamName(t);
+                if (formError) setFormError(null);
+              }}
             />
 
-            {tournament.entryType === 'DOUBLES' ? (
+            {!teamOnlySport && (selectedCategory === 'DOUBLES' || selectedCategory === 'MIXED_DOUBLES') ? (
               <>
-                <Text style={styles.fieldLabel}>Partner name</Text>
+                <Text style={styles.fieldLabel}>Partner Name (optional)</Text>
                 <TextInput
                   style={styles.modalInput}
                   placeholder="e.g. Rohan Kulkarni"
@@ -553,25 +633,44 @@ export function TournamentSection({
                   onChangeText={setPartnerName}
                 />
               </>
-            ) : (
+            ) : null}
+
+            {isGuestRegistration ? (
               <>
-                <Text style={styles.fieldLabel}>Team members (comma-separated, optional)</Text>
+                <Text style={styles.fieldLabel}>Phone Number (optional)</Text>
                 <TextInput
                   style={styles.modalInput}
-                  placeholder="e.g. Arjun, Rohan, Kabir"
+                  placeholder="e.g. +91 98765 43210"
                   placeholderTextColor={colors.textMuted}
-                  value={membersText}
-                  onChangeText={setMembersText}
+                  value={guestPhone}
+                  onChangeText={setGuestPhone}
+                  keyboardType="phone-pad"
                 />
               </>
-            )}
+            ) : null}
+
+            {formError ? (
+              <Text style={{ color: colors.error, fontSize: 12, marginTop: 4, fontWeight: '600' }}>
+                {formError}
+              </Text>
+            ) : null}
 
             <View style={styles.modalActions}>
-              <TouchableOpacity style={styles.modalCancel} onPress={onCloseRegisterModal}>
+              <TouchableOpacity
+                style={styles.modalCancel}
+                onPress={() => {
+                  setFormError(null);
+                  onCloseRegisterModal();
+                }}
+              >
                 <Text style={styles.modalCancelText}>Cancel</Text>
               </TouchableOpacity>
               <View style={{ flex: 1 }}>
-                <Button title="Confirm Entry" onPress={handleModalRegister} loading={registerLoading} />
+                <Button
+                  title={isGuestRegistration ? 'Add Entry' : 'Confirm Entry'}
+                  onPress={handleModalRegister}
+                  loading={registerLoading}
+                />
               </View>
             </View>
           </View>

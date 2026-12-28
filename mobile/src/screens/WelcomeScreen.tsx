@@ -71,6 +71,15 @@ export function WelcomeScreen({ onGetStarted, onSignIn }: Props) {
             )}
             <Text style={styles.buttonText}>Continue with Google</Text>
           </TouchableOpacity>
+          <TouchableOpacity
+            style={styles.emailButton}
+            onPress={onSignIn}
+            disabled={googleLoading}
+            activeOpacity={0.85}
+          >
+            <Ionicons name="mail-outline" size={18} color={colors.text} />
+            <Text style={styles.emailButtonText}>Sign in with Email & Password</Text>
+          </TouchableOpacity>
         </View>
       </View>
     </SafeAreaView>
@@ -207,6 +216,23 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     lineHeight: 24,
     color: colors.surface,
+  },
+  emailButton: {
+    height: 52,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.surface,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    marginTop: 12,
+  },
+  emailButtonText: {
+    fontSize: 15,
+    fontWeight: '600',
+    color: colors.text,
   },
   signInRow: {
     fontSize: 12,

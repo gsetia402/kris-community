@@ -2,11 +2,13 @@ import { api } from './client';
 
 export type TournamentFormat = 'KNOCKOUT' | 'ROUND_ROBIN';
 export type TournamentEntryType = 'SINGLES' | 'DOUBLES' | 'TEAM';
+export type TournamentCategory = 'SINGLES' | 'DOUBLES' | 'MIXED_DOUBLES' | 'TEAM';
 
 export interface TournamentConfigInput {
   sport: string;
-  format: TournamentFormat;
+  format?: TournamentFormat;
   entryType: TournamentEntryType;
+  categories?: TournamentCategory[];
   teamSize?: number;
   maxEntries: number;
   prizePool?: string;
@@ -14,9 +16,12 @@ export interface TournamentConfigInput {
 }
 
 export interface RegisterTournamentEntryInput {
-  name?: string;
+  name: string;
+  category?: TournamentCategory;
   partnerName?: string;
   members?: string[];
+  isGuestEntry?: boolean;
+  guestPhone?: string;
 }
 
 export interface RecordMatchResultInput {

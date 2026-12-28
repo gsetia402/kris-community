@@ -19,6 +19,8 @@ export interface CreateCommunityInput {
 
 export const communitiesApi = {
   list: (params?: Record<string, string>) => api.get('/communities', { params }),
+  checkName: (name: string, city?: string) =>
+    api.get('/communities/check-name', { params: { name, city } }),
   get: (id: string) => api.get(`/communities/${id}`),
   create: (data: CreateCommunityInput) => api.post('/communities', data),
   update: (id: string, data: Partial<CreateCommunityInput>) => api.patch(`/communities/${id}`, data),

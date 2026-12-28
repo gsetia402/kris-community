@@ -120,6 +120,94 @@ router.get(
   })
 );
 
+async function findDuplicateCommunity(name: string, city?: string | null) {
+  const trimmedName = name.trim();
+  const trimmedCity = (city || '').trim();
+  if (!trimmedName) return null;
+
+  return prisma.community.findFirst({
+    where: {
+      name: { equals: trimmedName, mode: 'insensitive' },
+      ...(trimmedCity
+        ? { city: { equals: trimmedCity, mode: 'insensitive' } }
+        : {}),
+    },
+    select: { id: true, name: true, city: true },
+  });
+}
+
+async function resolveTagRecords(rawTags: string[] = []) {
+  const seen = new Set<string>();
+  const resolved: Array<{ id: string }> = [];
+
+  for (const raw of rawTags) {
+    const trimmed = raw.trim();
+    if (!trimmed) continue;
+    const slug = slugify(trimmed);
+    const dedupeKey = slug || trimmed.toLowerCase();
+    if (seen.has(dedupeKey)) continue;
+    seen.add(dedupeKey);
+
+    let tag = await prisma.tag.findFirst({
+      where: {
+        OR: [
+          { slug },
+          { name: { equals: trimmed, mode: 'insensitive' } },
+        ],
+      },
+      select: { id: true },
+    });
+
+    if (!tag) {
+      try {
+        tag = await prisma.tag.create({
+          data: { name: trimmed, slug },
+          select: { id: true },
+        });
+      } catch {
+        tag = await prisma.tag.findFirst({
+          where: {
+            OR: [
+              { slug },
+              { name: { equals: trimmed, mode: 'insensitive' } },
+            ],
+          },
+          select: { id: true },
+        });
+      }
+    }
+
+    if (tag) resolved.push(tag);
+  }
+
+  return resolved;
+}
+
+router.get(
+  '/check-name',
+  asyncHandler(async (req, res) => {
+    const name = stringParam(req.query.name, '').trim();
+    const city = stringParam(req.query.city, '').trim();
+    if (!name) {
+      res.json({ exists: false });
+      return;
+    }
+
+    const existing = await findDuplicateCommunity(name, city);
+    if (existing) {
+      res.json({
+        exists: true,
+        message: city
+          ? `A community named "${existing.name}" already exists in ${existing.city || city}. Please choose a different name.`
+          : `A community named "${existing.name}" already exists. Please choose a different name.`,
+      });
+      return;
+    }
+
+    res.json({ exists: false });
+  })
+);
+
 router.get(
   '/:id',
   optionalAuthenticate,
@@ -160,26 +248,29 @@ router.post(
   asyncHandler(async (req: AuthRequest, res) => {
     const body = createCommunitySchema.parse(req.body);
     const userId = req.userId!;
+    const trimmedName = body.name.trim();
+    const trimmedCity = body.city?.trim() || undefined;
 
-    const tagRecords = await Promise.all(
-      (body.tags || []).map(async (name) => {
-        const slug = slugify(name);
-        return prisma.tag.upsert({
-          where: { slug },
-          update: {},
-          create: { name: name.trim(), slug },
-        });
-      })
-    );
+    const existing = await findDuplicateCommunity(trimmedName, trimmedCity);
+    if (existing) {
+      res.status(409).json({
+        error: trimmedCity
+          ? `A community named "${existing.name}" already exists in ${existing.city || trimmedCity}. Please choose a different name.`
+          : `A community named "${existing.name}" already exists. Please choose a different name.`,
+      });
+      return;
+    }
+
+    const tagRecords = await resolveTagRecords(body.tags || []);
 
     const community = await prisma.community.create({
       data: {
-        name: body.name,
+        name: trimmedName,
         description: body.description,
         logoUrl: body.logoUrl,
         coverImageUrl: body.coverImageUrl,
         purposes: body.purposes || [],
-        city: body.city,
+        city: trimmedCity,
         latitude: body.latitude,
         longitude: body.longitude,
         isPublic: body.isPublic ?? true,
@@ -224,16 +315,7 @@ router.patch(
 
     let tagUpdate: any = undefined;
     if (body.tags) {
-      const tagRecords = await Promise.all(
-        body.tags.map(async (name) => {
-          const slug = slugify(name);
-          return prisma.tag.upsert({
-            where: { slug },
-            update: {},
-            create: { name: name.trim(), slug },
-          });
-        })
-      );
+      const tagRecords = await resolveTagRecords(body.tags);
       tagUpdate = {
         deleteMany: {},
         create: tagRecords.map((tag) => ({ tagId: tag.id })),

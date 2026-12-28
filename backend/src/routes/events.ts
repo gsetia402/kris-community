@@ -289,6 +289,10 @@ router.post(
                   sport: body.tournament.sport.trim(),
                   format: body.tournament.format,
                   entryType: body.tournament.entryType,
+                  categories:
+                    body.tournament.categories && body.tournament.categories.length > 0
+                      ? body.tournament.categories
+                      : [body.tournament.entryType],
                   teamSize:
                     body.tournament.teamSize ??
                     (body.tournament.entryType === 'DOUBLES'

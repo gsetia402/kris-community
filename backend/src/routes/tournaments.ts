@@ -109,7 +109,10 @@ async function buildTournamentResponse(tournamentId: string, userId?: string) {
   if (!tournament) return null;
 
   const isOrganizer = await isOrganizerForCommunity(userId, tournament.event.communityId, tournament.event.id);
-  const myEntry = userId ? tournament.entries.find((e) => e.captainId === userId) || null : null;
+  const myEntries = userId
+    ? tournament.entries.filter((e) => e.captainId === userId && !e.isGuestEntry)
+    : [];
+  const myEntry = myEntries[0] || null;
   const winnerEntry = tournament.winnerEntryId
     ? tournament.entries.find((e) => e.id === tournament.winnerEntryId) || null
     : null;
@@ -120,6 +123,7 @@ async function buildTournamentResponse(tournamentId: string, userId?: string) {
     winnerEntry,
     standings,
     myEntry,
+    myEntries,
     isOrganizer,
   };
 }
@@ -180,62 +184,78 @@ router.post(
       return;
     }
 
-    const membership = await prisma.membership.findUnique({
-      where: { userId_communityId: { userId, communityId: tournament.event.communityId } },
-      select: { status: true },
-    });
-    if (!membership || membership.status !== 'JOINED') {
-      res.status(403).json({ error: 'Join the community before registering for this tournament' });
+    const isOrganizer = await isOrganizerForCommunity(userId, tournament.event.communityId, tournament.event.id);
+    const isGuestEntry = Boolean(body.isGuestEntry);
+    if (isGuestEntry && !isOrganizer) {
+      res.status(403).json({ error: 'Only the event host or organizer can register entries on behalf of others' });
       return;
     }
 
-    const existing = await prisma.tournamentEntry.findUnique({
-      where: { tournamentId_captainId: { tournamentId: id, captainId: userId } },
-    });
+    if (!isOrganizer) {
+      const membership = await prisma.membership.findUnique({
+        where: { userId_communityId: { userId, communityId: tournament.event.communityId } },
+        select: { status: true },
+      });
+      if (!membership || membership.status !== 'JOINED') {
+        res.status(403).json({ error: 'Join the community before registering for this tournament' });
+        return;
+      }
+    }
+
+    const entryName = body.name.trim();
+    if (!entryName) {
+      res.status(400).json({ error: 'Team or player name is required' });
+      return;
+    }
+
+    const category = body.category || tournament.categories?.[0] || tournament.entryType;
+    const partnerName = body.partnerName?.trim() || null;
+    const guestPhone = body.guestPhone?.trim() || null;
+    const members = (body.members || []).map((m) => m.trim()).filter(Boolean);
+
+    const existing = !isGuestEntry
+      ? await prisma.tournamentEntry.findFirst({
+          where: {
+            tournamentId: id,
+            captainId: userId,
+            isGuestEntry: false,
+            ...(category ? { category } : {}),
+          },
+        })
+      : null;
+
     if (!existing && tournament._count.entries >= tournament.maxEntries) {
       res.status(409).json({ error: 'Tournament is full' });
       return;
     }
 
-    const user = await prisma.user.findUnique({
-      where: { id: userId },
-      select: { name: true },
-    });
-    const partnerName = body.partnerName?.trim() || null;
-    if (tournament.entryType === 'DOUBLES' && !partnerName && !body.name?.trim()) {
-      res.status(400).json({ error: 'Please provide a partner name or team name for doubles' });
-      return;
+    const entry = existing
+      ? await prisma.tournamentEntry.update({
+          where: { id: existing.id },
+          data: { name: entryName, category, partnerName, members },
+          include: { captain: { select: publicUserSelect } },
+        })
+      : await prisma.tournamentEntry.create({
+          data: {
+            tournamentId: id,
+            captainId: userId,
+            name: entryName,
+            category,
+            partnerName,
+            members,
+            isGuestEntry,
+            guestPhone,
+          },
+          include: { captain: { select: publicUserSelect } },
+        });
+
+    if (!isGuestEntry) {
+      await prisma.eventRegistration.upsert({
+        where: { userId_eventId: { userId, eventId: tournament.event.id } },
+        update: { status: 'REGISTERED', withdrawReason: null },
+        create: { userId, eventId: tournament.event.id, status: 'REGISTERED' },
+      });
     }
-    if (tournament.entryType === 'TEAM' && !body.name?.trim()) {
-      res.status(400).json({ error: 'Please provide a team name' });
-      return;
-    }
-
-    const defaultName =
-      tournament.entryType === 'DOUBLES' && partnerName
-        ? `${user?.name || 'Player'} & ${partnerName}`
-        : user?.name || 'Player';
-    const entryName = body.name?.trim() || defaultName;
-    const members = (body.members || []).map((m) => m.trim()).filter(Boolean);
-
-    const entry = await prisma.tournamentEntry.upsert({
-      where: { tournamentId_captainId: { tournamentId: id, captainId: userId } },
-      update: { name: entryName, partnerName, members },
-      create: {
-        tournamentId: id,
-        captainId: userId,
-        name: entryName,
-        partnerName,
-        members,
-      },
-      include: { captain: { select: publicUserSelect } },
-    });
-
-    await prisma.eventRegistration.upsert({
-      where: { userId_eventId: { userId, eventId: tournament.event.id } },
-      update: { status: 'REGISTERED' },
-      create: { userId, eventId: tournament.event.id, status: 'REGISTERED' },
-    });
 
     const updated = await buildTournamentResponse(id, userId);
     res.status(201).json({ entry, tournament: updated });
@@ -271,7 +291,7 @@ router.delete(
     const withdrawReason = rawReason.trim().slice(0, 500) || null;
 
     await prisma.tournamentEntry.deleteMany({
-      where: { tournamentId: id, captainId: userId },
+      where: { tournamentId: id, captainId: userId, isGuestEntry: false },
     });
     await prisma.eventRegistration.updateMany({
       where: { userId, eventId: tournament.event.id },

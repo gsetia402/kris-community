@@ -53,7 +53,45 @@ export function CreateCommunityScreen({ onCreated, onBack }: Props) {
   const [membershipFee, setMembershipFee] = useState('');
   const [guidelines, setGuidelines] = useState('');
   const [loading, setLoading] = useState(false);
+  const [checkingName, setCheckingName] = useState(false);
+  const [nameError, setNameError] = useState<string | null>(null);
+  const [nameAvailable, setNameAvailable] = useState(false);
   const [tagsLoading, setTagsLoading] = useState(true);
+
+  useEffect(() => {
+    const trimmedName = name.trim();
+    const trimmedCity = city.trim();
+    setNameError(null);
+    setNameAvailable(false);
+    if (!trimmedName || !trimmedCity) return;
+
+    let cancelled = false;
+    const timer = setTimeout(async () => {
+      setCheckingName(true);
+      try {
+        const { data } = await communitiesApi.checkName(trimmedName, trimmedCity);
+        if (cancelled) return;
+        if (data?.exists) {
+          setNameError(
+            data.message || `A community named "${trimmedName}" already exists in ${trimmedCity}.`
+          );
+          setNameAvailable(false);
+        } else {
+          setNameError(null);
+          setNameAvailable(true);
+        }
+      } catch {
+        // ignore transient errors; final check runs on Continue
+      } finally {
+        if (!cancelled) setCheckingName(false);
+      }
+    }, 400);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [name, city]);
 
   useEffect(() => {
     Promise.all([categoriesApi.list(), tagsApi.list()]).then(([categoryResponse, tagResponse]) => {
@@ -78,10 +116,36 @@ export function CreateCommunityScreen({ onCreated, onBack }: Props) {
   }
 
   function canNext() {
-    if (step === 0) return name.trim() && description.trim() && city.trim();
+    if (step === 0) return Boolean(name.trim() && description.trim() && city.trim() && !nameError && !checkingName);
     if (step === 1) return !!selectedCategory;
     if (step === 2) return true;
     return true;
+  }
+
+  async function handleContinue() {
+    if (step === 0) {
+      const trimmedName = name.trim();
+      const trimmedCity = city.trim();
+      if (!trimmedName || !trimmedCity) return;
+      setCheckingName(true);
+      try {
+        const { data } = await communitiesApi.checkName(trimmedName, trimmedCity);
+        if (data?.exists) {
+          setNameError(
+            data.message || `A community named "${trimmedName}" already exists in ${trimmedCity}.`
+          );
+          setNameAvailable(false);
+          return;
+        }
+        setNameError(null);
+        setNameAvailable(true);
+      } catch {
+        // fall through to backend validation on submit if check endpoint is unreachable
+      } finally {
+        setCheckingName(false);
+      }
+    }
+    setStep(step + 1);
   }
 
   async function submit() {
@@ -150,7 +214,21 @@ export function CreateCommunityScreen({ onCreated, onBack }: Props) {
             <Text style={styles.photoSub}>Choose from library or take a photo</Text>
           </View>
           <View style={styles.form}>
-            <Input label="Community name" placeholder="Pune Travel Lovers" value={name} onChangeText={setName} />
+            <Input
+              label="Community name"
+              placeholder="Pune Travel Lovers"
+              value={name}
+              onChangeText={(text) => {
+                setName(text);
+                if (nameError) setNameError(null);
+              }}
+              error={nameError || undefined}
+            />
+            {!nameError && nameAvailable && name.trim() && city.trim() ? (
+              <Text style={styles.availableText}>
+                ✓ "{name.trim()}" is available in {city.trim()}
+              </Text>
+            ) : null}
             <Input
               label="Description"
               placeholder="What is this community about?"
@@ -160,7 +238,15 @@ export function CreateCommunityScreen({ onCreated, onBack }: Props) {
               numberOfLines={3}
               style={{ height: 80, textAlignVertical: 'top' }}
             />
-            <Input label="City" placeholder="Pune" value={city} onChangeText={setCity} />
+            <Input
+              label="City"
+              placeholder="Pune"
+              value={city}
+              onChangeText={(text) => {
+                setCity(text);
+                if (nameError) setNameError(null);
+              }}
+            />
           </View>
         </Card>
       );
@@ -316,7 +402,13 @@ export function CreateCommunityScreen({ onCreated, onBack }: Props) {
             <Button title="Back" variant="ghost" onPress={() => setStep(step - 1)} style={styles.flex} />
           )}
           {step < STEPS.length - 1 ? (
-            <Button title="Continue" onPress={() => setStep(step + 1)} disabled={!canNext()} style={styles.flex} />
+            <Button
+              title={checkingName ? 'Checking name...' : 'Continue'}
+              onPress={handleContinue}
+              disabled={!canNext()}
+              loading={checkingName}
+              style={styles.flex}
+            />
           ) : (
             <Button title="Create Community" onPress={submit} loading={loading} style={styles.flex} />
           )}
@@ -350,6 +442,13 @@ const styles = StyleSheet.create({
 
   form: {
     padding: spacing.md,
+  },
+  availableText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: colors.success,
+    marginTop: -6,
+    marginBottom: spacing.sm,
   },
   label: {
     ...typography.h4,
