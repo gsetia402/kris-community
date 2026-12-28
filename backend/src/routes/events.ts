@@ -347,6 +347,9 @@ router.patch(
         ...(body.title !== undefined ? { title: body.title.trim() } : {}),
         ...(body.description !== undefined ? { description: body.description } : {}),
         ...(body.coverImageUrl !== undefined ? { coverImageUrl: body.coverImageUrl } : {}),
+        ...(body.type !== undefined ? { type: body.type } : {}),
+        ...(body.price !== undefined ? { price: body.price } : {}),
+        ...(body.currency !== undefined ? { currency: body.currency } : {}),
         ...(body.location !== undefined ? { location: body.location } : {}),
         ...(body.destination !== undefined ? { destination: body.destination } : {}),
         ...(body.maxAttendees !== undefined ? { maxAttendees: body.maxAttendees } : {}),
@@ -355,6 +358,18 @@ router.patch(
         ...(body.status !== undefined ? { status: body.status } : {}),
       },
     });
+
+    if (body.tournament) {
+      await prisma.tournament.updateMany({
+        where: { eventId: id },
+        data: {
+          ...(body.tournament.sport ? { sport: body.tournament.sport.trim() } : {}),
+          ...(body.tournament.maxEntries ? { maxEntries: body.tournament.maxEntries } : {}),
+          ...(body.tournament.prizePool !== undefined ? { prizePool: body.tournament.prizePool } : {}),
+          ...(body.tournament.rules !== undefined ? { rules: body.tournament.rules } : {}),
+        },
+      });
+    }
 
     res.json({ event: updated });
   })

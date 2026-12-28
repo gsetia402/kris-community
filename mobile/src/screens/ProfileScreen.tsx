@@ -77,19 +77,40 @@ export function ProfileScreen({
         });
         return;
       }
-      const [cRes, eRes] = await Promise.all([
-        communitiesApi.list({ limit: '100' }),
-        eventsApi.list({ limit: '100' }),
+      const [myCommRes, cRes, eRes] = await Promise.all([
+        authApi.myCommunities().catch(() => ({ data: { communities: [] } })),
+        communitiesApi.list({ limit: '100' }).catch(() => ({ data: { communities: [] } })),
+        eventsApi.list({ limit: '100' }).catch(() => ({ data: { events: [] } })),
       ]);
-      const allCommunities = cRes.data.communities || [];
-      const allEvents = eRes.data.events || [];
-      const myCommunities = allCommunities.filter((c: any) => c.isMember || !!c.membership);
+      const ownedOrJoined = myCommRes.data?.communities || [];
+      const allCommunities = cRes.data?.communities || [];
+      const allEvents = eRes.data?.events || [];
+      const myCommMap = new Map<string, any>();
+      for (const c of ownedOrJoined) myCommMap.set(c.id, c);
+      for (const c of allCommunities) {
+        if (c.isMember || !!c.membership || (user?.id && c.ownerId === user.id)) {
+          myCommMap.set(c.id, c);
+        }
+      }
+      const myCommunities = Array.from(myCommMap.values());
       const myCommunityIds = new Set(myCommunities.map((c: any) => c.id));
-      const myEvents = allEvents.filter((e: any) => myCommunityIds.has(e.community?.id));
-      const connections = myCommunities.reduce((sum: number, c: any) => sum + (c._count?.memberships || 0), 0);
+      const myEvents = allEvents.filter(
+        (e: any) => e.isRegistered || (user?.id && e.createdById === user.id) || myCommunityIds.has(e.community?.id)
+      );
+      const countObj = data?.user?._count || {};
+      const communitiesCount = Math.max(
+        myCommunities.length,
+        countObj.memberships || 0,
+        countObj.ownedCommunities || 0
+      );
+      const eventsCount = Math.max(myEvents.length, countObj.eventRegistrations || 0);
+      const connections = myCommunities.reduce(
+        (sum: number, c: any) => sum + Math.max((c._count?.memberships || 0) - 1, 0),
+        0
+      );
       setStats({
-        communities: myCommunities.length,
-        events: myEvents.length,
+        communities: communitiesCount,
+        events: eventsCount,
         connections,
       });
     } catch {

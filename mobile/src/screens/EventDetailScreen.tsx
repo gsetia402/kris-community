@@ -13,6 +13,7 @@ import {
   TextInput,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAuth } from '../context/AuthContext';
 import { eventsApi } from '../api/events';
 import { communitiesApi } from '../api/communities';
@@ -36,6 +37,7 @@ interface Props {
 }
 
 export function EventDetailScreen({ eventId, onBack, onRequireAuth, onCommunityPress, onMembersPress }: Props) {
+  const insets = useSafeAreaInsets();
   const { user } = useAuth();
   const [event, setEvent] = useState<any>(null);
   const [tournament, setTournament] = useState<any>(null);
@@ -44,9 +46,16 @@ export function EventDetailScreen({ eventId, onBack, onRequireAuth, onCommunityP
   const [withdrawModalVisible, setWithdrawModalVisible] = useState(false);
   const [editModalVisible, setEditModalVisible] = useState(false);
   const [editTitle, setEditTitle] = useState('');
+  const [editDate, setEditDate] = useState('');
+  const [editStartTime, setEditStartTime] = useState('');
+  const [editEndTime, setEditEndTime] = useState('');
   const [editLocation, setEditLocation] = useState('');
+  const [editType, setEditType] = useState<'FREE' | 'PAID'>('FREE');
+  const [editPrice, setEditPrice] = useState('');
   const [editDescription, setEditDescription] = useState('');
   const [editMaxAttendees, setEditMaxAttendees] = useState('');
+  const [editPrizePool, setEditPrizePool] = useState('');
+  const [editRules, setEditRules] = useState('');
   const [savingEdit, setSavingEdit] = useState(false);
   const [coHostBusyId, setCoHostBusyId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -91,10 +100,20 @@ export function EventDetailScreen({ eventId, onBack, onRequireAuth, onCommunityP
 
   function openEditEventModal() {
     if (!event) return;
+    const s = event.startTime ? new Date(event.startTime) : null;
+    const e = event.endTime ? new Date(event.endTime) : null;
+    const pad = (n: number) => String(n).padStart(2, '0');
     setEditTitle(event.title || '');
+    setEditDate(s ? `${s.getFullYear()}-${pad(s.getMonth() + 1)}-${pad(s.getDate())}` : '');
+    setEditStartTime(s ? `${pad(s.getHours())}:${pad(s.getMinutes())}` : '');
+    setEditEndTime(e ? `${pad(e.getHours())}:${pad(e.getMinutes())}` : '');
     setEditLocation(event.location || '');
+    setEditType(event.type === 'PAID' ? 'PAID' : 'FREE');
+    setEditPrice(event.price ? String(event.price) : '');
     setEditDescription(event.description || '');
     setEditMaxAttendees(event.maxAttendees ? String(event.maxAttendees) : '');
+    setEditPrizePool(tournament?.prizePool || '');
+    setEditRules(tournament?.rules || '');
     setEditModalVisible(true);
   }
 
@@ -106,11 +125,36 @@ export function EventDetailScreen({ eventId, onBack, onRequireAuth, onCommunityP
     setSavingEdit(true);
     try {
       const parsedMax = editMaxAttendees.trim() ? parseInt(editMaxAttendees.trim(), 10) : undefined;
+      const buildIso = (dateStr: string, timeStr: string) => {
+        if (!dateStr.trim()) return undefined;
+        const t = timeStr.trim() || '09:00';
+        const d = new Date(`${dateStr.trim()}T${t}:00`);
+        return Number.isNaN(d.getTime()) ? undefined : d.toISOString();
+      };
+      const nextStart = buildIso(editDate, editStartTime);
+      const nextEnd = buildIso(editDate, editEndTime);
+
       await eventsApi.update(eventId, {
         title: editTitle.trim(),
         location: editLocation.trim() || undefined,
         description: editDescription.trim() || undefined,
+        type: editType,
+        price: editType === 'PAID' ? parseFloat(editPrice) || 0 : 0,
+        currency: 'INR',
+        ...(nextStart ? { startTime: nextStart } : {}),
+        ...(nextEnd ? { endTime: nextEnd } : {}),
         ...(parsedMax && !Number.isNaN(parsedMax) ? { maxAttendees: parsedMax } : {}),
+        ...(tournament
+          ? {
+              tournament: {
+                sport: tournament.sport,
+                entryType: tournament.entryType,
+                maxEntries: parsedMax && parsedMax >= 2 ? parsedMax : tournament.maxEntries,
+                prizePool: editPrizePool.trim() || undefined,
+                rules: editRules.trim() || undefined,
+              },
+            }
+          : {}),
       });
       setEditModalVisible(false);
       await load();
@@ -316,6 +360,30 @@ export function EventDetailScreen({ eventId, onBack, onRequireAuth, onCommunityP
 
   return (
     <View style={styles.container}>
+      <View style={[styles.actionBar, { paddingTop: Math.max(insets.top, 12) + 4 }]}>
+        <TouchableOpacity onPress={onBack} style={styles.actionBarBtn} activeOpacity={0.75}>
+          <Ionicons name="arrow-back" size={22} color={colors.text} />
+        </TouchableOpacity>
+        <Text style={styles.actionBarTitle} numberOfLines={1}>
+          {tournament ? 'Tournament Details' : 'Event Details'}
+        </Text>
+        <View style={styles.actionBarRight}>
+          {isHost ? (
+            <>
+              <TouchableOpacity onPress={openEditEventModal} style={styles.actionBarBtn} activeOpacity={0.75}>
+                <Ionicons name="create-outline" size={20} color={colors.primary} />
+              </TouchableOpacity>
+              <TouchableOpacity onPress={confirmDeleteEvent} style={styles.actionBarBtn} activeOpacity={0.75}>
+                <Ionicons name="trash-outline" size={20} color={colors.error} />
+              </TouchableOpacity>
+            </>
+          ) : null}
+          <TouchableOpacity onPress={toggleWishlist} style={styles.actionBarBtn} activeOpacity={0.75}>
+            <Ionicons name={isWishlisted ? 'heart' : 'heart-outline'} size={20} color={isWishlisted ? colors.primary : colors.text} />
+          </TouchableOpacity>
+        </View>
+      </View>
+
       <ScrollView
         style={styles.scroll}
         contentContainerStyle={styles.scrollContent}
@@ -329,24 +397,6 @@ export function EventDetailScreen({ eventId, onBack, onRequireAuth, onCommunityP
               <Text style={styles.coverEmoji}>🎉</Text>
             </View>
           )}
-          <TouchableOpacity onPress={onBack} style={styles.back}>
-            <Text style={styles.backText}>←</Text>
-          </TouchableOpacity>
-          <View style={styles.heroRightActions}>
-            {isHost ? (
-              <>
-                <TouchableOpacity onPress={openEditEventModal} style={styles.heroIconBtn}>
-                  <Ionicons name="create-outline" size={19} color="#fff" />
-                </TouchableOpacity>
-                <TouchableOpacity onPress={confirmDeleteEvent} style={[styles.heroIconBtn, styles.heroDeleteBtn]}>
-                  <Ionicons name="trash-outline" size={18} color="#fff" />
-                </TouchableOpacity>
-              </>
-            ) : null}
-            <TouchableOpacity onPress={toggleWishlist} style={styles.heroIconBtn}>
-              <Ionicons name={isWishlisted ? 'heart' : 'heart-outline'} size={20} color={isWishlisted ? colors.primary : '#fff'} />
-            </TouchableOpacity>
-          </View>
           {day && month ? (
             <View style={styles.dateBadge}>
               <Text style={styles.dateMonth}>{month}</Text>
@@ -632,44 +682,124 @@ export function EventDetailScreen({ eventId, onBack, onRequireAuth, onCommunityP
         onRequestClose={() => setEditModalVisible(false)}
       >
         <View style={styles.editBackdrop}>
-          <View style={styles.editCard}>
+          <View style={[styles.editCard, { maxHeight: '85%' }]}>
             <Text style={styles.editTitle}>
               {tournament ? 'Edit Tournament' : 'Edit Event'}
             </Text>
-            <Text style={styles.editLabel}>Title *</Text>
-            <TextInput
-              style={styles.editInput}
-              value={editTitle}
-              onChangeText={setEditTitle}
-              placeholder="Event title"
-              placeholderTextColor={colors.textMuted}
-            />
-            <Text style={styles.editLabel}>Location</Text>
-            <TextInput
-              style={styles.editInput}
-              value={editLocation}
-              onChangeText={setEditLocation}
-              placeholder="Venue or address"
-              placeholderTextColor={colors.textMuted}
-            />
-            <Text style={styles.editLabel}>Max Participants</Text>
-            <TextInput
-              style={styles.editInput}
-              value={editMaxAttendees}
-              onChangeText={setEditMaxAttendees}
-              placeholder="e.g. 32"
-              placeholderTextColor={colors.textMuted}
-              keyboardType="number-pad"
-            />
-            <Text style={styles.editLabel}>Description</Text>
-            <TextInput
-              style={[styles.editInput, { height: 84, textAlignVertical: 'top', paddingTop: 10 }]}
-              value={editDescription}
-              onChangeText={setEditDescription}
-              placeholder="About this event..."
-              placeholderTextColor={colors.textMuted}
-              multiline
-            />
+            <ScrollView showsVerticalScrollIndicator={false}>
+              <Text style={styles.editLabel}>Title *</Text>
+              <TextInput
+                style={styles.editInput}
+                value={editTitle}
+                onChangeText={setEditTitle}
+                placeholder="Event title"
+                placeholderTextColor={colors.textMuted}
+              />
+              <Text style={styles.editLabel}>Date (YYYY-MM-DD)</Text>
+              <TextInput
+                style={styles.editInput}
+                value={editDate}
+                onChangeText={setEditDate}
+                placeholder="2026-12-30"
+                placeholderTextColor={colors.textMuted}
+              />
+              <View style={{ flexDirection: 'row', gap: 10 }}>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.editLabel}>Start Time (HH:MM)</Text>
+                  <TextInput
+                    style={styles.editInput}
+                    value={editStartTime}
+                    onChangeText={setEditStartTime}
+                    placeholder="09:00"
+                    placeholderTextColor={colors.textMuted}
+                  />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.editLabel}>End Time (HH:MM)</Text>
+                  <TextInput
+                    style={styles.editInput}
+                    value={editEndTime}
+                    onChangeText={setEditEndTime}
+                    placeholder="18:00"
+                    placeholderTextColor={colors.textMuted}
+                  />
+                </View>
+              </View>
+              <Text style={styles.editLabel}>Venue / Location</Text>
+              <TextInput
+                style={styles.editInput}
+                value={editLocation}
+                onChangeText={setEditLocation}
+                placeholder="Venue or address"
+                placeholderTextColor={colors.textMuted}
+              />
+              <Text style={styles.editLabel}>Entry Fee</Text>
+              <View style={{ flexDirection: 'row', gap: 8, marginBottom: 4 }}>
+                {(['FREE', 'PAID'] as const).map((t) => (
+                  <TouchableOpacity
+                    key={t}
+                    onPress={() => setEditType(t)}
+                    style={[styles.editChip, editType === t && styles.editChipActive]}
+                  >
+                    <Text style={[styles.editChipText, editType === t && styles.editChipTextActive]}>
+                      {t === 'FREE' ? 'Free' : 'Paid'}
+                    </Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+              {editType === 'PAID' ? (
+                <>
+                  <Text style={styles.editLabel}>Price (₹)</Text>
+                  <TextInput
+                    style={styles.editInput}
+                    value={editPrice}
+                    onChangeText={setEditPrice}
+                    placeholder="e.g. 500"
+                    placeholderTextColor={colors.textMuted}
+                    keyboardType="numeric"
+                  />
+                </>
+              ) : null}
+              <Text style={styles.editLabel}>Max Participants</Text>
+              <TextInput
+                style={styles.editInput}
+                value={editMaxAttendees}
+                onChangeText={setEditMaxAttendees}
+                placeholder="e.g. 32"
+                placeholderTextColor={colors.textMuted}
+                keyboardType="number-pad"
+              />
+              {tournament ? (
+                <>
+                  <Text style={styles.editLabel}>Prize Pool</Text>
+                  <TextInput
+                    style={styles.editInput}
+                    value={editPrizePool}
+                    onChangeText={setEditPrizePool}
+                    placeholder="e.g. ₹10,000 + Trophies"
+                    placeholderTextColor={colors.textMuted}
+                  />
+                  <Text style={styles.editLabel}>Tournament Rules</Text>
+                  <TextInput
+                    style={[styles.editInput, { height: 74, textAlignVertical: 'top', paddingTop: 10 }]}
+                    value={editRules}
+                    onChangeText={setEditRules}
+                    placeholder="Match format, reporting time, rules..."
+                    placeholderTextColor={colors.textMuted}
+                    multiline
+                  />
+                </>
+              ) : null}
+              <Text style={styles.editLabel}>Description</Text>
+              <TextInput
+                style={[styles.editInput, { height: 84, textAlignVertical: 'top', paddingTop: 10 }]}
+                value={editDescription}
+                onChangeText={setEditDescription}
+                placeholder="About this event..."
+                placeholderTextColor={colors.textMuted}
+                multiline
+              />
+            </ScrollView>
             <View style={styles.editActions}>
               <TouchableOpacity
                 style={styles.editCancelBtn}
@@ -1158,5 +1288,56 @@ const styles = StyleSheet.create({
     fontSize: 14,
     fontWeight: '600',
     color: colors.textLight,
+  },
+  actionBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: spacing.page,
+    paddingBottom: 10,
+    backgroundColor: colors.surface,
+    borderBottomWidth: 1,
+    borderBottomColor: colors.border,
+  },
+  actionBarTitle: {
+    ...typography.h4,
+    flex: 1,
+    color: colors.text,
+    marginHorizontal: 10,
+  },
+  actionBarRight: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  actionBarBtn: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    backgroundColor: colors.background,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  editChip: {
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.background,
+  },
+  editChipActive: {
+    backgroundColor: colors.primary,
+    borderColor: colors.primary,
+  },
+  editChipText: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: colors.text,
+  },
+  editChipTextActive: {
+    color: '#FFFFFF',
   },
 });

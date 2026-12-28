@@ -66,6 +66,10 @@ export function CommunityDetailScreen({
   const [editCity, setEditCity] = useState('');
   const [editDescription, setEditDescription] = useState('');
   const [editGuidelines, setEditGuidelines] = useState('');
+  const [editIsPublic, setEditIsPublic] = useState(true);
+  const [editJoinType, setEditJoinType] = useState<'OPEN' | 'APPROVAL_REQUIRED'>('OPEN');
+  const [editMembershipType, setEditMembershipType] = useState<'FREE' | 'PAID'>('FREE');
+  const [editMembershipFee, setEditMembershipFee] = useState('');
   const [savingEdit, setSavingEdit] = useState(false);
 
   useEffect(() => {
@@ -193,6 +197,10 @@ export function CommunityDetailScreen({
     setEditCity(community.city || '');
     setEditDescription(community.description || '');
     setEditGuidelines(community.guidelines || '');
+    setEditIsPublic(community.isPublic !== false);
+    setEditJoinType(community.joinType === 'APPROVAL_REQUIRED' ? 'APPROVAL_REQUIRED' : 'OPEN');
+    setEditMembershipType(community.membershipType === 'PAID' ? 'PAID' : 'FREE');
+    setEditMembershipFee(community.membershipFee ? String(community.membershipFee) : '');
     setEditModalVisible(true);
   }
 
@@ -208,6 +216,13 @@ export function CommunityDetailScreen({
         city: editCity.trim() || undefined,
         description: editDescription.trim() || undefined,
         guidelines: editGuidelines.trim() || undefined,
+        isPublic: editIsPublic,
+        joinType: editJoinType,
+        membershipType: editMembershipType,
+        membershipFee:
+          editMembershipType === 'PAID' && editMembershipFee.trim()
+            ? parseFloat(editMembershipFee.trim())
+            : undefined,
       });
       setEditModalVisible(false);
       await load();
@@ -247,6 +262,14 @@ export function CommunityDetailScreen({
       ]
     );
   }
+
+  const roleRank = (role?: string) => {
+    const r = (role || '').toUpperCase();
+    if (r === 'OWNER') return 0;
+    if (r === 'ADMIN' || r === 'ORGANIZER') return 1;
+    return 2;
+  };
+  const sortedMembers = [...members].sort((a: any, b: any) => roleRank(a.role) - roleRank(b.role));
 
   const now = Date.now();
   const getTime = (e: any) => (e.startTime ? new Date(e.startTime).getTime() : 0);
@@ -334,6 +357,37 @@ export function CommunityDetailScreen({
 
   return (
     <View style={styles.container}>
+      <View style={[styles.actionBar, { paddingTop: Math.max(insets.top, 12) + 4 }]}>
+        <TouchableOpacity onPress={onBack} style={styles.actionBarBtn} activeOpacity={0.75}>
+          <Ionicons name="arrow-back" size={22} color={colors.text} />
+        </TouchableOpacity>
+        <Text style={styles.actionBarTitle} numberOfLines={1}>
+          {community.name}
+        </Text>
+        <View style={styles.actionBarRight}>
+          {isOwner ? (
+            <>
+              <TouchableOpacity onPress={openEditCommunityModal} style={styles.actionBarBtn} activeOpacity={0.75}>
+                <Ionicons name="create-outline" size={20} color={colors.primary} />
+              </TouchableOpacity>
+              <TouchableOpacity onPress={confirmDeleteCommunity} style={styles.actionBarBtn} activeOpacity={0.75}>
+                <Ionicons name="trash-outline" size={20} color={colors.error} />
+              </TouchableOpacity>
+            </>
+          ) : null}
+          <TouchableOpacity onPress={toggleWishlist} style={styles.actionBarBtn} activeOpacity={0.75}>
+            <Ionicons
+              name={isWishlisted ? 'heart' : 'heart-outline'}
+              size={20}
+              color={isWishlisted ? '#FB7185' : colors.text}
+            />
+          </TouchableOpacity>
+          <TouchableOpacity onPress={shareCommunity} style={styles.actionBarBtn} activeOpacity={0.75}>
+            <Ionicons name="share-social-outline" size={20} color={colors.text} />
+          </TouchableOpacity>
+        </View>
+      </View>
+
       <ScrollView
         style={styles.scroll}
         contentContainerStyle={styles.scrollContent}
@@ -351,39 +405,6 @@ export function CommunityDetailScreen({
             </View>
           )}
           <View style={styles.heroScrim} />
-
-          {/* Floating Top Controls */}
-          <View style={[styles.topBar, { top: Math.max(insets.top, 14) + 6 }]}>
-            <TouchableOpacity onPress={onBack} style={styles.circleBtn} activeOpacity={0.85}>
-              <Ionicons name="arrow-back" size={20} color="#FFFFFF" />
-            </TouchableOpacity>
-            <View style={styles.topBarRight}>
-              {isOwner ? (
-                <>
-                  <TouchableOpacity onPress={openEditCommunityModal} style={styles.circleBtn} activeOpacity={0.85}>
-                    <Ionicons name="create-outline" size={19} color="#FFFFFF" />
-                  </TouchableOpacity>
-                  <TouchableOpacity
-                    onPress={confirmDeleteCommunity}
-                    style={[styles.circleBtn, styles.deleteCircleBtn]}
-                    activeOpacity={0.85}
-                  >
-                    <Ionicons name="trash-outline" size={18} color="#FFFFFF" />
-                  </TouchableOpacity>
-                </>
-              ) : null}
-              <TouchableOpacity onPress={toggleWishlist} style={styles.circleBtn} activeOpacity={0.85}>
-                <Ionicons
-                  name={isWishlisted ? 'heart' : 'heart-outline'}
-                  size={20}
-                  color={isWishlisted ? '#FB7185' : '#FFFFFF'}
-                />
-              </TouchableOpacity>
-              <TouchableOpacity onPress={shareCommunity} style={styles.circleBtn} activeOpacity={0.85}>
-                <Ionicons name="share-social-outline" size={20} color="#FFFFFF" />
-              </TouchableOpacity>
-            </View>
-          </View>
         </View>
 
         {/* Rounded Sheet Body overlapping hero */}
@@ -608,7 +629,7 @@ export function CommunityDetailScreen({
                         </TouchableOpacity>
                       ) : null}
                     </View>
-                    {members.slice(0, 8).map((entry: any) => {
+                    {sortedMembers.slice(0, 12).map((entry: any) => {
                       const m = entry.user || entry;
                       return (
                         <View key={entry.id || m.id} style={styles.memberRow}>
@@ -727,42 +748,105 @@ export function CommunityDetailScreen({
         onRequestClose={() => setEditModalVisible(false)}
       >
         <View style={styles.editBackdrop}>
-          <View style={styles.editCard}>
+          <View style={[styles.editCard, { maxHeight: '85%' }]}>
             <Text style={styles.editTitle}>Edit Community</Text>
-            <Text style={styles.editLabel}>Community Name *</Text>
-            <TextInput
-              style={styles.editInput}
-              value={editName}
-              onChangeText={setEditName}
-              placeholder="Community name"
-              placeholderTextColor={colors.textMuted}
-            />
-            <Text style={styles.editLabel}>City</Text>
-            <TextInput
-              style={styles.editInput}
-              value={editCity}
-              onChangeText={setEditCity}
-              placeholder="City"
-              placeholderTextColor={colors.textMuted}
-            />
-            <Text style={styles.editLabel}>Description</Text>
-            <TextInput
-              style={[styles.editInput, { height: 80, textAlignVertical: 'top', paddingTop: 10 }]}
-              value={editDescription}
-              onChangeText={setEditDescription}
-              placeholder="About this community..."
-              placeholderTextColor={colors.textMuted}
-              multiline
-            />
-            <Text style={styles.editLabel}>Guidelines</Text>
-            <TextInput
-              style={[styles.editInput, { height: 68, textAlignVertical: 'top', paddingTop: 10 }]}
-              value={editGuidelines}
-              onChangeText={setEditGuidelines}
-              placeholder="Community guidelines (optional)"
-              placeholderTextColor={colors.textMuted}
-              multiline
-            />
+            <ScrollView showsVerticalScrollIndicator={false}>
+              <Text style={styles.editLabel}>Community Name *</Text>
+              <TextInput
+                style={styles.editInput}
+                value={editName}
+                onChangeText={setEditName}
+                placeholder="Community name"
+                placeholderTextColor={colors.textMuted}
+              />
+              <Text style={styles.editLabel}>City</Text>
+              <TextInput
+                style={styles.editInput}
+                value={editCity}
+                onChangeText={setEditCity}
+                placeholder="City"
+                placeholderTextColor={colors.textMuted}
+              />
+              <Text style={styles.editLabel}>Visibility</Text>
+              <View style={{ flexDirection: 'row', gap: 8 }}>
+                {[
+                  { label: 'Public', val: true },
+                  { label: 'Private', val: false },
+                ].map((opt) => (
+                  <TouchableOpacity
+                    key={opt.label}
+                    onPress={() => setEditIsPublic(opt.val)}
+                    style={[styles.editChip, editIsPublic === opt.val && styles.editChipActive]}
+                  >
+                    <Text style={[styles.editChipText, editIsPublic === opt.val && styles.editChipTextActive]}>
+                      {opt.label}
+                    </Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+              <Text style={styles.editLabel}>Join Type</Text>
+              <View style={{ flexDirection: 'row', gap: 8 }}>
+                {[
+                  { label: 'Open', val: 'OPEN' as const },
+                  { label: 'Approval Required', val: 'APPROVAL_REQUIRED' as const },
+                ].map((opt) => (
+                  <TouchableOpacity
+                    key={opt.val}
+                    onPress={() => setEditJoinType(opt.val)}
+                    style={[styles.editChip, editJoinType === opt.val && styles.editChipActive]}
+                  >
+                    <Text style={[styles.editChipText, editJoinType === opt.val && styles.editChipTextActive]}>
+                      {opt.label}
+                    </Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+              <Text style={styles.editLabel}>Membership</Text>
+              <View style={{ flexDirection: 'row', gap: 8 }}>
+                {(['FREE', 'PAID'] as const).map((m) => (
+                  <TouchableOpacity
+                    key={m}
+                    onPress={() => setEditMembershipType(m)}
+                    style={[styles.editChip, editMembershipType === m && styles.editChipActive]}
+                  >
+                    <Text style={[styles.editChipText, editMembershipType === m && styles.editChipTextActive]}>
+                      {m === 'FREE' ? 'Free' : 'Paid'}
+                    </Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+              {editMembershipType === 'PAID' ? (
+                <>
+                  <Text style={styles.editLabel}>Membership Fee (₹)</Text>
+                  <TextInput
+                    style={styles.editInput}
+                    value={editMembershipFee}
+                    onChangeText={setEditMembershipFee}
+                    placeholder="e.g. 500"
+                    placeholderTextColor={colors.textMuted}
+                    keyboardType="numeric"
+                  />
+                </>
+              ) : null}
+              <Text style={styles.editLabel}>Description</Text>
+              <TextInput
+                style={[styles.editInput, { height: 80, textAlignVertical: 'top', paddingTop: 10 }]}
+                value={editDescription}
+                onChangeText={setEditDescription}
+                placeholder="About this community..."
+                placeholderTextColor={colors.textMuted}
+                multiline
+              />
+              <Text style={styles.editLabel}>Guidelines</Text>
+              <TextInput
+                style={[styles.editInput, { height: 68, textAlignVertical: 'top', paddingTop: 10 }]}
+                value={editGuidelines}
+                onChangeText={setEditGuidelines}
+                placeholder="Community guidelines (optional)"
+                placeholderTextColor={colors.textMuted}
+                multiline
+              />
+            </ScrollView>
             <View style={styles.editActions}>
               <TouchableOpacity
                 style={styles.editCancelBtn}
@@ -1376,5 +1460,56 @@ const styles = StyleSheet.create({
     fontSize: 14,
     fontWeight: '600',
     color: colors.textLight,
+  },
+  actionBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: spacing.page,
+    paddingBottom: 10,
+    backgroundColor: colors.surface,
+    borderBottomWidth: 1,
+    borderBottomColor: colors.border,
+  },
+  actionBarTitle: {
+    ...typography.h4,
+    flex: 1,
+    color: colors.text,
+    marginHorizontal: 10,
+  },
+  actionBarRight: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  actionBarBtn: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    backgroundColor: colors.background,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  editChip: {
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.background,
+  },
+  editChipActive: {
+    backgroundColor: colors.primary,
+    borderColor: colors.primary,
+  },
+  editChipText: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: colors.text,
+  },
+  editChipTextActive: {
+    color: '#FFFFFF',
   },
 });

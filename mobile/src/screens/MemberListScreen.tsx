@@ -36,6 +36,15 @@ export function MemberListScreen({
     Linking.openURL(`tel:${phone}`).catch(() => Alert.alert('Unable to call', 'Calling is not available on this device.'));
   }
 
+  const roleRank = (entry: any) => {
+    const r = (entry.role || '').toUpperCase();
+    if (r === 'OWNER') return 0;
+    if (r === 'ADMIN' || r === 'ORGANIZER') return 1;
+    if (entry.isCoHost) return 1;
+    return 2;
+  };
+  const sortedMembers = [...members].sort((a: any, b: any) => roleRank(a) - roleRank(b));
+
   return (
     <View style={styles.container}>
       <View style={[styles.header, { paddingTop: insets.top + spacing.sm }]}>
@@ -47,9 +56,9 @@ export function MemberListScreen({
       </View>
 
       <ScrollView contentContainerStyle={styles.list} showsVerticalScrollIndicator={false}>
-        {members.length === 0 ? (
+        {sortedMembers.length === 0 ? (
           <Text style={styles.empty}>No members yet.</Text>
-        ) : members.map((entry: any) => {
+        ) : sortedMembers.map((entry: any) => {
           const member = entry.user || entry;
           const membershipRole = entry.role;
           const isCoHost = Boolean(entry.isCoHost);

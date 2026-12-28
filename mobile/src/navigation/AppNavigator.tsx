@@ -281,36 +281,39 @@ function MemberListWrapper(props: any) {
         const { data } = await eventsApi.get(id);
         const regs = data.event.registrations || [];
         setIsHost(Boolean(data.event.isHost));
-        if (data.event.tournament) {
+        let tournamentObj: any = null;
+        try {
+          const tRes = await tournamentsApi.getByEvent(id);
+          tournamentObj = tRes.data.tournament || null;
+        } catch {
+          tournamentObj = null;
+        }
+
+        if (tournamentObj) {
           setIsTournamentList(true);
-          try {
-            const tRes = await tournamentsApi.getByEvent(id);
-            const entries = tRes.data.tournament?.entries || [];
-            const regByUserId = new Map<string, any>(regs.map((r: any) => [r.user?.id, r]));
-            const mappedEntries = entries.map((e: any) => {
-              const matchingReg = !e.isGuestEntry && e.captain?.id ? regByUserId.get(e.captain.id) : null;
-              return {
-                id: e.id,
-                role: e.category ? formatCategoryLabel(e.category) : undefined,
-                isCoHost: Boolean(matchingReg?.isCoHost),
-                user: {
-                  id: e.isGuestEntry ? undefined : e.captain?.id,
-                  name: e.name,
-                  avatarUrl: e.isGuestEntry ? null : e.captain?.avatarUrl,
-                  phone: e.guestPhone || e.captain?.phone || null,
-                  city: e.partnerName
-                    ? `Partner: ${e.partnerName}`
-                    : e.isGuestEntry
-                      ? `Guest · Added by ${e.captain?.name || 'Host'}`
-                      : e.captain?.name || 'Participant',
-                  bio: e.members?.length ? `Members: ${e.members.join(', ')}` : undefined,
-                },
-              };
-            });
-            setMembers(mappedEntries.length > 0 ? mappedEntries : regs);
-          } catch {
-            setMembers(regs);
-          }
+          const entries = tournamentObj.entries || [];
+          const regByUserId = new Map<string, any>(regs.map((r: any) => [r.user?.id, r]));
+          const mappedEntries = entries.map((e: any) => {
+            const matchingReg = !e.isGuestEntry && e.captain?.id ? regByUserId.get(e.captain.id) : null;
+            return {
+              id: e.id,
+              role: e.category ? formatCategoryLabel(e.category) : e.isGuestEntry ? 'GUEST' : undefined,
+              isCoHost: Boolean(matchingReg?.isCoHost),
+              user: {
+                id: e.isGuestEntry ? undefined : e.captain?.id,
+                name: e.name,
+                avatarUrl: e.isGuestEntry ? null : e.captain?.avatarUrl,
+                phone: e.guestPhone || e.captain?.phone || null,
+                city: e.partnerName
+                  ? `Partner: ${e.partnerName}`
+                  : e.isGuestEntry
+                    ? `Guest · Added by ${e.captain?.name || 'Host'}`
+                    : e.captain?.name || 'Participant',
+                bio: e.members?.length ? `Members: ${e.members.join(', ')}` : undefined,
+              },
+            };
+          });
+          setMembers(mappedEntries);
         } else {
           setIsTournamentList(false);
           setMembers(regs);
